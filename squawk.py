@@ -42,8 +42,13 @@ def aircraft_identity(aircraft: dict) -> str:
     return field(aircraft.get("flight")) or field(aircraft.get("r")) or str(aircraft["hex"]).upper()
 
 
-def flight_url(icao: str) -> str:
-    return f"https://adsb.lol/?icao={quote(icao, safe='')}"
+def flight_url(icao: str, when: datetime | None = None) -> str:
+    """Globe link to this aircraft; with `when`, it opens the trace at the alert time."""
+    url = f"https://adsb.lol/?icao={quote(icao, safe='')}"
+    if when is not None:
+        when = when.astimezone(timezone.utc)
+        url += f"&showTrace={when:%Y-%m-%d}&trackLabels&timestamp={int(when.timestamp())}"
+    return url
 
 
 def x_message(aircraft: dict, code: str, now: datetime) -> str:
@@ -52,7 +57,7 @@ def x_message(aircraft: dict, code: str, now: datetime) -> str:
     message = (f"✈️ {flight} · Squawk {code}: {english}.\n"
                f"ADS-B signal; incident unconfirmed. {now:%Y-%m-%d %H:%M} UTC\n\n"
                f"Codice {code}: {italian}. Incidente non confermato.\n"
-               f"{flight_url(str(aircraft['hex']).lower())}")
+               f"{flight_url(str(aircraft['hex']).lower(), now)}")
     if len(message) > 280:
         raise ValueError("X post exceeds 280 characters")
     return message
@@ -108,7 +113,7 @@ def facebook_message(aircraft: dict, code: str, now: datetime) -> str:
     photo = aircraft.get('_photo') or {}
     credit = (f"\nModel photo / Foto del modello: {photo['artist']} · {photo['license']} · {photo['source']}"
               if photo.get('source') else '')
-    return "\n".join(lines_en) + "\n\n" + "\n".join(lines_it) + "\n\nSource / Fonte: adsb.lol\n" + flight_url(icao.lower()) + credit
+    return "\n".join(lines_en) + "\n\n" + "\n".join(lines_it) + "\n\nSource / Fonte: adsb.lol\n" + flight_url(icao.lower(), now) + credit
 
 
 def publish_x(message: str, image: Path) -> None:
