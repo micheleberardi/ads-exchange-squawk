@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>com.ads-exchange-squawk.preview</string>
+<key>ProgramArguments</key><array><string>/Users/michele/Library/Application Support/ads-exchange-squawk/run-preview.sh</string></array>
+<key>StartInterval</key><integer>600</integer>
+<key>RunAtLoad</key><true/>
+<key>StandardOutPath</key><string>/Users/michele/Library/Application Support/ads-exchange-squawk/preview.log</string>
+<key>StandardErrorPath</key><string>/Users/michele/Library/Application Support/ads-exchange-squawk/preview.err.log</string>
+</dict></plist>

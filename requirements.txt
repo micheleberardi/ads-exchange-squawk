@@ -1,0 +1,5 @@
+requests>=2.32,<3
+tweepy>=4.14,<5
+Pillow>=11,<13
+python-dotenv>=1,<2
+playwright>=1.50,<2
