@@ -99,6 +99,10 @@ def facebook_message(aircraft: dict, code: str, now: datetime) -> str:
         if value:
             lines_en.append(f"{en}: {value}")
             lines_it.append(f"{it}: {value}")
+    place = aircraft.get("_place") or {}
+    if place.get("en"):
+        lines_en.append(f"Area below (approx.): near {place['en']}")
+        lines_it.append(f"Zona sorvolata (circa): vicino a {place.get('it') or place['en']}")
     lines_en += [f"ICAO: {icao}", "Transponder data does not confirm an incident."]
     lines_it += [f"ICAO: {icao}", "Il segnale del transponder non conferma un incidente."]
     photo = aircraft.get('_photo') or {}
@@ -179,6 +183,10 @@ def run(platforms: list[str], database: Path, map_preview: bool = False) -> int:
     except (requests.RequestException, ValueError) as exc:
         print(f"adsb.lol fetch failed: {exc}", file=sys.stderr)
         return 1
+    from geo_place import place_name
+    for aircraft in candidates.values():
+        aircraft["_place"] = place_name(aircraft.get("lat"), aircraft.get("lon"),
+                                        database.parent / "geocode-cache.json", session)
     if not platforms:
         print(f"Preview: {len(candidates)} aircraft; Facebook configured: {configured('facebook')}; X configured: {configured('x')}")
         for (icao, code), aircraft in candidates.items():

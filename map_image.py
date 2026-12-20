@@ -112,9 +112,20 @@ def render_map(aircraft: dict, code: str, now: datetime, output: Path,
     draw.text((34, 22), heading, fill='white', font=ImageFont.load_default(size=38))
     draw.text((36, 77), f'OBSERVED {now:%d %b %Y  %H:%M} UTC  |  SQUAWK {code}',
               fill='#a9c1d5', font=ImageFont.load_default(size=22))
-    draw.rounded_rectangle((25, 615, 570, 671), radius=16, fill='#101d2e')
-    draw.text((45, 630), f'OBSERVED POSITION  {lat:.3f}, {lon:.3f}', fill='white',
-              font=ImageFont.load_default(size=21))
+    from geo_place import ascii_place
+    place_label = ascii_place(aircraft.get('_place'), 'en')
+    if place_label:
+        place_label = f'NEAR {place_label.upper()}'
+        if len(place_label) > 58:
+            place_label = place_label[:55] + '...'
+        draw.rounded_rectangle((25, 580, 760, 671), radius=16, fill='#101d2e')
+        draw.text((45, 594), place_label, fill='white', font=ImageFont.load_default(size=23))
+        draw.text((45, 632), f'OBSERVED POSITION  {lat:.3f}, {lon:.3f}  (approx. area)',
+                  fill='#a9c1d5', font=ImageFont.load_default(size=19))
+    else:
+        draw.rounded_rectangle((25, 615, 570, 671), radius=16, fill='#101d2e')
+        draw.text((45, 630), f'OBSERVED POSITION  {lat:.3f}, {lon:.3f}', fill='white',
+                  font=ImageFont.load_default(size=21))
     draw.rectangle((0, MAP_HEIGHT, WIDTH, HEIGHT), fill='#101d2e')
     draw.text((35, 715), title_en, fill='#fb7185', font=ImageFont.load_default(size=34))
     draw.text((35, 760), title_it, fill='#fb7185', font=ImageFont.load_default(size=27))
