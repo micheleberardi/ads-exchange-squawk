@@ -1,4 +1,7 @@
-"""Render a bilingual aircraft alert card from observed ADS-B fields."""
+"""Render the Squawk Radar alert card (1080x1350, 4:5) from observed ADS-B fields.
+
+The 4:5 size is accepted as-is by both Instagram and Facebook. All text is English.
+"""
 from __future__ import annotations
 from datetime import datetime
 from math import asinh, cos, floor, pi, radians, sin, tan
@@ -9,9 +12,50 @@ import requests
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 TILE = 256
-WIDTH, MAP_HEIGHT, HEIGHT = 1200, 690, 1570
+WIDTH, HEIGHT = 1080, 1350
+MAP_TOP, MAP_HEIGHT = 200, 560
 ZOOM = 8
 USER_AGENT = 'SquawkAlerts/1.0 (+https://github.com/micheleberardi/ads-exchange-squawk)'
+
+FONT_DIR = Path(__file__).resolve().parent / 'fonts'
+NAVY, PANEL, RADAR = '#07111F', '#0F2033', '#3DF5A0'
+MUTED, TEXT = '#8FA6BC', '#FFFFFF'
+CODE_STYLE = {
+    '7700': ('GENERAL EMERGENCY', '#FF4D4D'),
+    '7600': ('RADIO COMMUNICATION FAILURE', '#FFC233'),
+    '7500': ('UNLAWFUL INTERFERENCE SIGNAL', '#FF7A1A'),
+}
+
+
+def font(name: str, size: int) -> ImageFont.FreeTypeFont:
+    path = FONT_DIR / name
+    try:
+        return ImageFont.truetype(str(path), size)
+    except OSError:
+        return ImageFont.load_default(size=size)
+
+
+def bold(size): return font('SpaceGrotesk-Bold.ttf', size)
+def medium(size): return font('SpaceGrotesk-Medium.ttf', size)
+def mono(size): return font('JetBrainsMono-Bold.ttf', size)
+
+
+def ascii_text(value: object) -> str:
+    # The bundled fonts cover basic Latin plus a few symbols; strip accents and drop
+    # anything else so place names never show empty boxes.
+    keep = set('·°…©')
+    text = unicodedata.normalize('NFKD', str(value))
+    return ''.join(c for c in text if not unicodedata.combining(c) and (ord(c) < 128 or c in keep))
+
+
+def fit(draw: ImageDraw.ImageDraw, text: str, maker, size: int, max_width: int, min_size: int = 14):
+    """Largest font from `maker` (down to min_size) that fits; truncates as a last resort."""
+    while size > min_size and draw.textlength(text, font=maker(size)) > max_width:
+        size -= 2
+    f = maker(size)
+    while text and draw.textlength(text, font=f) > max_width:
+        text = text[:-2] + '…' if len(text) > 2 else ''
+    return text, f
 
 
 def world_xy(lat: float, lon: float, zoom: int = ZOOM) -> tuple[float, float]:
@@ -20,36 +64,23 @@ def world_xy(lat: float, lon: float, zoom: int = ZOOM) -> tuple[float, float]:
     return (lon + 180) / 360 * scale, (1 - asinh(tan(radians(lat))) / pi) / 2 * scale
 
 
-def render_map(aircraft: dict, code: str, now: datetime, output: Path,
-               cache: Path, session: requests.Session | None = None,
-               trace: list[tuple[float, float]] | None = None) -> Path:
-    lat, lon = aircraft.get('lat'), aircraft.get('lon')
-    if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
-        raise ValueError('No aircraft position available for map')
-    if not -90 <= lat <= 90 or not -180 <= lon <= 180:
-        raise ValueError('Invalid aircraft position')
-    route = aircraft.get('_route') or {}
-    origin, destination = route.get('origin') or {}, route.get('destination') or {}
-    airports = []
-    for airport in (origin, destination):
-        airport_lat, airport_lon = airport.get('latitude'), airport.get('longitude')
-        if isinstance(airport_lat, (int, float)) and isinstance(airport_lon, (int, float)):
-            airports.append((airport_lat, airport_lon, airport))
+def _map_layer(lat, lon, airports, trace, track, color, session, cache, map_height) -> Image.Image:
+    MAP_HEIGHT = map_height
     zoom = ZOOM
     if len(airports) == 2:
         for candidate_zoom in range(ZOOM, 1, -1):
-            points = [world_xy(y, x, candidate_zoom) for y, x, _ in airports] + [world_xy(lat, lon, candidate_zoom)]
-            if max(p[0] for p in points) - min(p[0] for p in points) < 950 and max(p[1] for p in points) - min(p[1] for p in points) < 430:
+            pts = [world_xy(y, x, candidate_zoom) for y, x, _ in airports] + [world_xy(lat, lon, candidate_zoom)]
+            if max(p[0] for p in pts) - min(p[0] for p in pts) < WIDTH - 160 and \
+               max(p[1] for p in pts) - min(p[1] for p in pts) < MAP_HEIGHT - 160:
                 zoom = candidate_zoom
                 break
     cx, cy = world_xy(lat, lon, zoom)
     if len(airports) == 2:
-        points = [world_xy(y, x, zoom) for y, x, _ in airports] + [(cx, cy)]
-        cx = (min(p[0] for p in points) + max(p[0] for p in points)) / 2
-        cy = (min(p[1] for p in points) + max(p[1] for p in points)) / 2
+        pts = [world_xy(y, x, zoom) for y, x, _ in airports] + [(cx, cy)]
+        cx = (min(p[0] for p in pts) + max(p[0] for p in pts)) / 2
+        cy = (min(p[1] for p in pts) + max(p[1] for p in pts)) / 2
     left, top = cx - WIDTH / 2, cy - MAP_HEIGHT / 2
-    result = Image.new('RGB', (WIDTH, HEIGHT), '#101d2e')
-    session = session or requests.Session()
+    layer = Image.new('RGB', (WIDTH, MAP_HEIGHT), PANEL)
     cache.mkdir(parents=True, exist_ok=True)
     for tx in range(floor(left / TILE), floor((left + WIDTH - 1) / TILE) + 1):
         for ty in range(floor(top / TILE), floor((top + MAP_HEIGHT - 1) / TILE) + 1):
@@ -63,138 +94,153 @@ def render_map(aircraft: dict, code: str, now: datetime, output: Path,
                 response.raise_for_status()
                 tile.write_bytes(response.content)
             with Image.open(tile) as src:
-                result.paste(src.convert('RGB'), (round(tx * TILE - left), round(ty * TILE - top)))
-    draw = ImageDraw.Draw(result)
+                layer.paste(src.convert('RGB'), (round(tx * TILE - left), round(ty * TILE - top)))
+    # Slightly darken the street map so the overlays read clearly.
+    layer = Image.blend(layer, Image.new('RGB', layer.size, NAVY), 0.18)
+    draw = ImageDraw.Draw(layer)
     if len(airports) == 2:
-        airport_pixels = []
-        for airport_lat, airport_lon, airport in airports:
-            ax, ay = world_xy(airport_lat, airport_lon, zoom)
-            airport_pixels.append((round(ax - left), round(ay - top), airport))
-        draw.line([(p[0], p[1]) for p in airport_pixels], fill='#ef4444', width=7)
-        for ax, ay, airport in airport_pixels:
-            draw.ellipse((ax-13, ay-13, ax+13, ay+13), fill='#0f172a', outline='white', width=3)
-            draw.text((ax+18, ay-12), str(airport.get('iata_code') or airport.get('icao_code') or '')[:5],
-                      fill='#0f172a', stroke_width=3, stroke_fill='white', font=ImageFont.load_default(size=24))
+        pix = []
+        for a_lat, a_lon, airport in airports:
+            ax, ay = world_xy(a_lat, a_lon, zoom)
+            pix.append((round(ax - left), round(ay - top), airport))
+        draw.line([(p[0], p[1]) for p in pix], fill=NAVY, width=6)
+        for ax, ay, airport in pix:
+            draw.ellipse((ax-11, ay-11, ax+11, ay+11), fill=NAVY, outline=TEXT, width=3)
+            label = ascii_text(airport.get('iata_code') or airport.get('icao_code') or '')[:5]
+            draw.text((ax+16, ay-14), label, fill=NAVY, font=mono(24), stroke_width=3, stroke_fill=TEXT)
     if trace and len(trace) > 1:
-        path = []
-        for point_lat, point_lon in trace:
-            tx, ty = world_xy(point_lat, point_lon, zoom)
-            path.append((round(tx - left), round(ty - top)))
-        draw.line(path, fill='#6d32b8', width=7, joint='curve')
-        for point in path[:-1]:
-            draw.ellipse((point[0]-4, point[1]-4, point[0]+4, point[1]+4), fill='#6d32b8', outline='white')
-    px_world, py_world = world_xy(lat, lon, zoom)
-    px, py = round(px_world - left), round(py_world - top)
-    # Draw the aircraft directly, so the marker does not depend on emoji fonts.
-    # ADS-B track is clockwise from north; absent track leaves the icon facing up.
-    angle = radians(float(aircraft.get('track') or 0))
+        path = [(round(world_xy(y, x, zoom)[0] - left), round(world_xy(y, x, zoom)[1] - top)) for y, x in trace]
+        draw.line(path, fill=NAVY, width=9, joint='curve')
+        draw.line(path, fill=RADAR, width=5, joint='curve')
+    px_w, py_w = world_xy(lat, lon, zoom)
+    px, py = round(px_w - left), round(py_w - top)
+    for r, w in ((70, 3), (46, 4)):
+        draw.ellipse((px-r, py-r, px+r, py+r), outline=color, width=w)
+    angle = radians(float(track or 0))
     def rotate(shape):
         return [(round(px + x * cos(angle) - y * sin(angle)),
                  round(py + x * sin(angle) + y * cos(angle))) for x, y in shape]
     fuselage = [(0, -24), (5, -9), (5, 18), (0, 25), (-5, 18), (-5, -9)]
-    wings = [(-5, -2), (-23, 9), (-23, 14), (-5, 8), (5, 8),
-             (23, 14), (23, 9), (5, -2)]
-    tail = [(-5, 15), (-13, 22), (-13, 26), (0, 22),
-            (13, 26), (13, 22), (5, 15)]
+    wings = [(-5, -2), (-23, 9), (-23, 14), (-5, 8), (5, 8), (23, 14), (23, 9), (5, -2)]
+    tail = [(-5, 15), (-13, 22), (-13, 26), (0, 22), (13, 26), (13, 22), (5, 15)]
     for part in (wings, tail, fuselage):
-        draw.polygon(rotate(part), fill='#ffd84d', outline='#142536', width=1)
-    draw.rectangle((0, 0, WIDTH, 120), fill='#101d2e')
-    flight = str(aircraft.get('flight') or aircraft.get('r') or aircraft.get('hex') or '').strip()
-    titles = {'7500': ('UNLAWFUL INTERFERENCE SIGNAL', 'SEGNALE DI INTERFERENZA ILLECITA'),
-              '7600': ('RADIO COMMUNICATION FAILURE', 'GUASTO ALLE COMUNICAZIONI RADIO'),
-              '7700': ('GENERAL EMERGENCY SIGNAL', 'SEGNALE DI EMERGENZA GENERALE')}
-    title_en, title_it = titles.get(code, ('ADS-B ALERT', 'AVVISO ADS-B'))
-    heading = f'SQUAWK RADAR  /  {flight.upper()}'
-    if aircraft.get('_archive_test'):
-        heading += '  /  ARCHIVE TEST'
-    elif aircraft.get('_demo'):
-        heading += '  /  DEMO'
-    draw.text((34, 22), heading, fill='white', font=ImageFont.load_default(size=38))
-    draw.text((36, 77), f'OBSERVED {now:%d %b %Y  %H:%M} UTC  |  SQUAWK {code}',
-              fill='#a9c1d5', font=ImageFont.load_default(size=22))
-    from geo_place import ascii_place
-    place_label = ascii_place(aircraft.get('_place'), 'en')
-    if place_label:
-        place_label = f'NEAR {place_label.upper()}'
-        if len(place_label) > 58:
-            place_label = place_label[:55] + '...'
-        draw.rounded_rectangle((25, 580, 760, 671), radius=16, fill='#101d2e')
-        draw.text((45, 594), place_label, fill='white', font=ImageFont.load_default(size=23))
-        draw.text((45, 632), f'OBSERVED POSITION  {lat:.3f}, {lon:.3f}  (approx. area)',
-                  fill='#a9c1d5', font=ImageFont.load_default(size=19))
-    else:
-        draw.rounded_rectangle((25, 615, 570, 671), radius=16, fill='#101d2e')
-        draw.text((45, 630), f'OBSERVED POSITION  {lat:.3f}, {lon:.3f}', fill='white',
-                  font=ImageFont.load_default(size=21))
-    draw.rectangle((0, MAP_HEIGHT, WIDTH, HEIGHT), fill='#101d2e')
-    draw.text((35, 715), title_en, fill='#fb7185', font=ImageFont.load_default(size=34))
-    draw.text((35, 760), title_it, fill='#fb7185', font=ImageFont.load_default(size=27))
-    airline = route.get('airline') or aircraft.get('_airline')
-    def airport_label(airport):
-        return airport.get('iata_code') or airport.get('icao_code') or airport.get('name') or 'UNKNOWN'
-    draw.rounded_rectangle((35, 810, 1165, 951), radius=18, fill='#1b3047')
-    if origin and destination:
-        draw.text((55, 825), 'ORIGIN / PARTENZA', fill='#9bb9d0', font=ImageFont.load_default(size=17))
-        draw.text((55, 851), airport_label(origin)[:18], fill='white', font=ImageFont.load_default(size=31))
-        draw.text((685, 825), 'DESTINATION / DESTINAZIONE', fill='#9bb9d0', font=ImageFont.load_default(size=17))
-        draw.text((685, 851), airport_label(destination)[:18], fill='white', font=ImageFont.load_default(size=31))
-        draw.line((345, 867, 650, 867), fill='#fb7185', width=5)
-        draw.polygon([(650, 867), (629, 856), (629, 878)], fill='#fb7185')
-        route_note = 'Scheduled route / Rotta programmata; current destination unconfirmed'
-    else:
-        draw.text((55, 842), 'Route unavailable / Rotta non disponibile', fill='white',
-                  font=ImageFont.load_default(size=29))
-        route_note = 'ADS-B position and heading do not prove departure or destination'
-    draw.text((55, 895), f'Airline / Compagnia: {airline}' if airline else 'Airline / Compagnia: not verified',
-              fill='white', font=ImageFont.load_default(size=18))
-    draw.text((55, 923), route_note, fill='#9bb9d0', font=ImageFont.load_default(size=16))
+        draw.polygon(rotate(part), fill=color, outline=NAVY, width=2)
+    return layer
+
+
+def render_map(aircraft: dict, code: str, now: datetime, output: Path,
+               cache: Path, session: requests.Session | None = None,
+               trace: list[tuple[float, float]] | None = None) -> Path:
+    lat, lon = aircraft.get('lat'), aircraft.get('lon')
+    if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
+        raise ValueError('No aircraft position available for map')
+    if not -90 <= lat <= 90 or not -180 <= lon <= 180:
+        raise ValueError('Invalid aircraft position')
+    title, color = CODE_STYLE.get(code, ('ADS-B ALERT', RADAR))
+    route = aircraft.get('_route') or {}
+    origin, destination = route.get('origin') or {}, route.get('destination') or {}
+    airports = []
+    for airport in (origin, destination):
+        a_lat, a_lon = airport.get('latitude'), airport.get('longitude')
+        if isinstance(a_lat, (int, float)) and isinstance(a_lon, (int, float)):
+            airports.append((a_lat, a_lon, airport))
+
     photo = aircraft.get('_photo') or {}
     photo_path = photo.get('path')
-    if photo_path and Path(photo_path).is_file():
-        with Image.open(photo_path) as source:
-            result.paste(ImageOps.fit(source.convert('RGB'), (415, 265)), (35, 960))
-        draw.text((468, 972), 'MODEL PHOTO / FOTO DEL MODELLO', fill='#9bb9d0',
-                  font=ImageFont.load_default(size=18))
-        draw.text((468, 1009), str(aircraft.get('_model_name') or aircraft.get('t') or 'Aircraft')[:35],
-                  fill='white', font=ImageFont.load_default(size=29))
-        draw.text((468, 1055), 'Representative image; not necessarily this aircraft',
-                  fill='#d6e4ed', font=ImageFont.load_default(size=18))
-        draw.text((468, 1085), 'Foto illustrativa del modello, non dell\'aereo specifico',
-                  fill='#d6e4ed', font=ImageFont.load_default(size=18))
-        artist = unicodedata.normalize('NFKD', str(photo.get('artist') or 'Wikimedia Commons'))
-        artist = artist.encode('ascii', 'ignore').decode('ascii')
-        draw.text((468, 1143), f"Photo: {artist} / {photo.get('license', '')}"[:65],
-                  fill='#9bb9d0', font=ImageFont.load_default(size=17))
-    else:
-        draw.rounded_rectangle((35, 960, 1165, 1225), radius=18, fill='#1b3047')
-        draw.text((66, 1060), 'Model photo unavailable / Foto del modello non disponibile',
-                  fill='#d6e4ed', font=ImageFont.load_default(size=24))
-    def shown(value, suffix=''):
-        return f'{value}{suffix}' if value is not None and str(value).strip() else 'Not reported / non disponibile'
+    has_photo = bool(photo_path and Path(photo_path).is_file())
+    # Without a photo the details need less room, so the map grows to fill it.
+    MAP_HEIGHT = 560 if has_photo else 720
+    card = Image.new('RGB', (WIDTH, HEIGHT), NAVY)
+    card.paste(_map_layer(lat, lon, airports, trace, aircraft.get('track'), color,
+                          session or requests.Session(), cache, MAP_HEIGHT), (0, MAP_TOP))
+    draw = ImageDraw.Draw(card)
+
+    # Header
+    draw.ellipse((48, 44, 68, 64), outline=RADAR, width=3)
+    draw.ellipse((54, 50, 62, 58), fill=RADAR)
+    draw.text((80, 38), 'SQUAWK RADAR', fill=RADAR, font=mono(24))
+    pill = f'SQUAWK {code}'
+    pill_w = draw.textlength(pill, font=mono(28)) + 40
+    draw.rounded_rectangle((WIDTH - 48 - pill_w, 30, WIDTH - 48, 76), radius=23, fill=color)
+    draw.text((WIDTH - 48 - pill_w + 20, 36), pill, fill=NAVY, font=mono(28))
+    text, f = fit(draw, title, bold, 56, WIDTH - 96, 34)
+    draw.text((48, 86), text, fill=color, font=f)
+    flight = ascii_text(str(aircraft.get('flight') or aircraft.get('r') or aircraft.get('hex') or '').strip().upper())
+    sub = '  ·  '.join(p for p in (flight, ascii_text(aircraft.get('t') or ''), f'{now:%d %b %Y  %H:%M} UTC') if p)
+    if aircraft.get('_archive_test'):
+        sub += '  ·  ARCHIVE TEST'
+    elif aircraft.get('_demo'):
+        sub += '  ·  DEMO'
+    text, f = fit(draw, sub, medium, 28, WIDTH - 96, 18)
+    draw.text((48, 152), text, fill=MUTED, font=f)
+
+    # Place label over the map
+    place = aircraft.get('_place') or {}
+    place_line = f"NEAR {ascii_text(place['en']).upper()}" if place.get('en') else 'OBSERVED POSITION'
+    coords = f'{lat:.3f}, {lon:.3f}' + ('  ·  approx. area below aircraft' if place.get('en') else '')
+    box_top = MAP_TOP + MAP_HEIGHT - 112
+    place_text, place_font = fit(draw, place_line, bold, 30, WIDTH - 140, 18)
+    box_w = max(draw.textlength(place_text, font=place_font), draw.textlength(coords, font=medium(20))) + 48
+    draw.rounded_rectangle((24, box_top, 24 + box_w, box_top + 88), radius=16, fill=NAVY)
+    draw.text((48, box_top + 12), place_text, fill=TEXT, font=place_font)
+    draw.text((48, box_top + 54), coords, fill=MUTED, font=medium(20))
+    draw.rectangle((0, MAP_TOP + MAP_HEIGHT, WIDTH, MAP_TOP + MAP_HEIGHT + 4), fill=color)
+
+    # Details
     altitude = aircraft.get('alt_baro')
-    if isinstance(altitude, (int, float)):
-        altitude = f'{altitude} ft'
-    values = [
-        ('FLIGHT / VOLO', shown(aircraft.get('flight'))),
-        ('REGISTRATION / MATRICOLA', shown(aircraft.get('r'))),
-        ('AIRCRAFT TYPE / TIPO', shown(aircraft.get('t'))),
-        ('ALTITUDE / QUOTA', shown(altitude)),
-        ('GROUND SPEED / VELOCITA', shown(aircraft.get('gs'), ' kt')),
-        ('TRACK / DIREZIONE', shown(aircraft.get('track'), '°')),
-        ('ICAO HEX', shown(aircraft.get('hex')).upper()),
-        ('TRANSPONDER / CODICE', code),
+    altitude = f'{altitude:,} ft' if isinstance(altitude, (int, float)) else (altitude or None)
+    gs = aircraft.get('gs')
+    track = aircraft.get('track')
+    stats = [
+        ('REGISTRATION', aircraft.get('r')),
+        ('AIRCRAFT', aircraft.get('_model_name') or aircraft.get('t')),
+        ('ALTITUDE', altitude),
+        ('GROUND SPEED', f'{gs:.0f} kt' if isinstance(gs, (int, float)) else gs),
+        ('TRACK', f'{track:.0f}°' if isinstance(track, (int, float)) else track),
+        ('ICAO HEX', str(aircraft.get('hex') or '').upper() or None),
     ]
-    for index, (label, value) in enumerate(values):
-        col, row = index % 2, index // 2
-        x, y = 35 + col * 580, 1245 + row * 68
-        draw.rounded_rectangle((x, y, x + 550, y + 60), radius=12, fill='#1b3047')
-        draw.text((x + 18, y + 7), label, fill='#9bb9d0', font=ImageFont.load_default(size=15))
-        draw.text((x + 18, y + 29), str(value)[:34], fill='white', font=ImageFont.load_default(size=23))
-    draw.text((35, 1525), 'ADS-B signal does not confirm an incident / Il segnale ADS-B non conferma un incidente',
-              fill='#d6e4ed', font=ImageFont.load_default(size=17))
-    source = str(aircraft.get('_data_source') or 'adsb.lol')
-    draw.text((35, 1550), f'Data: {source}   |   Map: © OpenStreetMap contributors',
-              fill='#9bb9d0', font=ImageFont.load_default(size=15))
+    top = MAP_TOP + MAP_HEIGHT + 34
+    row_h = 110 if has_photo else 100
+    if has_photo:
+        with Image.open(photo_path) as source:
+            pic = ImageOps.fit(source.convert('RGB'), (420, 300))
+        mask = Image.new('L', pic.size, 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, *pic.size), radius=18, fill=255)
+        card.paste(pic, (48, top), mask)
+        credit = ascii_text(f"Model photo: {photo.get('artist') or 'Wikimedia Commons'} / {photo.get('license', '')}")
+        text, f = fit(draw, credit, medium, 16, 420, 12)
+        draw.text((48, top + 312), text, fill=MUTED, font=f)
+        draw.text((48, top + 334), 'Representative of the model, not this aircraft', fill=MUTED, font=medium(16))
+        x0, cols, col_w = 500, 2, 266
+    else:
+        x0, cols, col_w = 48, 3, 328
+    for i, (label, value) in enumerate(stats):
+        col, row = i % cols, i // cols
+        x, y = x0 + col * col_w, top + row * row_h
+        draw.text((x, y), label, fill=MUTED, font=mono(17))
+        shown = ascii_text(value) if value not in (None, '') else 'n/a'
+        text, f = fit(draw, shown, bold, 34, col_w - 20, 20)
+        draw.text((x, y + 26), text, fill=TEXT if shown != 'n/a' else MUTED, font=f)
+
+    lower = top + (3 if cols == 2 else 2) * row_h
+    airline = route.get('airline') or aircraft.get('_airline')
+    if origin and destination:
+        def label(a): return ascii_text(a.get('iata_code') or a.get('icao_code') or a.get('name') or '?')
+        line = f'{label(origin)} to {label(destination)}' + (f'  ·  {ascii_text(airline)}' if airline else '')
+        draw.text((x0, lower), 'SCHEDULED ROUTE (UNCONFIRMED)', fill=MUTED, font=mono(17))
+        text, f = fit(draw, line, bold, 30, WIDTH - 48 - x0, 18)
+        draw.text((x0, lower + 26), text, fill=TEXT, font=f)
+    elif airline:
+        draw.text((x0, lower), 'OPERATOR', fill=MUTED, font=mono(17))
+        text, f = fit(draw, ascii_text(airline), bold, 30, WIDTH - 48 - x0, 18)
+        draw.text((x0, lower + 26), text, fill=TEXT, font=f)
+
+    # Footer
+    draw.line((48, HEIGHT - 92, WIDTH - 48, HEIGHT - 92), fill=PANEL, width=2)
+    draw.text((48, HEIGHT - 76), 'Transponder data does not confirm an incident.', fill=TEXT, font=medium(22))
+    source = ascii_text(aircraft.get('_data_source') or 'adsb.lol')
+    draw.text((48, HEIGHT - 42), f'Data: {source}  ·  Map © OpenStreetMap contributors', fill=MUTED, font=medium(17))
+
     output.parent.mkdir(parents=True, exist_ok=True)
-    result.save(output, optimize=True)
+    card.save(output)
     return output

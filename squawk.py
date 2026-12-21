@@ -92,67 +92,60 @@ def flight_url(icao: str, when: datetime | None = None) -> str:
 
 def x_message(aircraft: dict, code: str, now: datetime) -> str:
     flight = aircraft_identity(aircraft)[:12]
-    english, italian = CODES[code]
-    message = (f"✈️ {flight} · Squawk {code}: {english}.\n"
-               f"ADS-B signal; incident unconfirmed. {now:%Y-%m-%d %H:%M} UTC\n\n"
-               f"Codice {code}: {italian}. Incidente non confermato.\n"
+    meaning = CODES[code][0]
+    place = (aircraft.get("_place") or {}).get("en")
+    message = (f"✈️ {flight} · Squawk {code}: {meaning}.\n"
+               + (f"Near {place}.\n" if place else "")
+               + f"ADS-B signal; incident unconfirmed. {now:%Y-%m-%d %H:%M} UTC\n"
                f"{flight_url(str(aircraft['hex']).lower(), now)}")
+    if len(message) > 280:
+        message = message.replace(f"Near {place}.\n", "") if place else message
     if len(message) > 280:
         raise ValueError("X post exceeds 280 characters")
     return message
 
 
 def facebook_message(aircraft: dict, code: str, now: datetime) -> str:
-    english, italian = CODES[code]
+    """English caption used for Facebook and Instagram."""
+    meaning = CODES[code][0]
     flight = aircraft_identity(aircraft)
     icao = str(aircraft["hex"]).upper()
-    registration = field(aircraft.get("r"))
-    model = field(aircraft.get("t"))
     raw_altitude = aircraft.get("alt_baro")
-    altitude = field(raw_altitude, " ft" if isinstance(raw_altitude, (int, float)) else "")
-    speed = field(aircraft.get("gs"), " kt")
-    track = field(aircraft.get("track"), "°")
-    latitude = aircraft.get("lat")
-    longitude = aircraft.get("lon")
-    position = f"{latitude:.3f}, {longitude:.3f}" if isinstance(latitude, (int, float)) and isinstance(longitude, (int, float)) else None
-    lines_en = [f"✈️ ADS-B ALERT · {flight} · SQUAWK {code}",
-                f"Signal: {english}", f"Observed: {now:%Y-%m-%d %H:%M} UTC"]
-    lines_it = [f"✈️ AVVISO ADS-B · {flight} · CODICE {code}",
-                f"Segnale: {italian}", f"Rilevato: {now:%Y-%m-%d %H:%M} UTC"]
-    route = aircraft.get('_route') or {}
-    origin, destination = route.get('origin') or {}, route.get('destination') or {}
-    airline = route.get('airline') or aircraft.get('_airline')
-    if airline:
-        lines_en.append(f"Airline/operator: {airline}")
-        lines_it.append(f"Compagnia/operatore: {airline}")
-    if origin and destination:
-        start = origin.get('iata_code') or origin.get('icao_code') or origin.get('name')
-        end = destination.get('iata_code') or destination.get('icao_code') or destination.get('name')
-        if start and end:
-            lines_en.append(f"Scheduled route (unconfirmed): {start} → {end}")
-            lines_it.append(f"Rotta programmata (non confermata): {start} → {end}")
+    altitude = (f"{raw_altitude:,} ft" if isinstance(raw_altitude, (int, float))
+                else field(raw_altitude))
+    gs, track = aircraft.get("gs"), aircraft.get("track")
+    latitude, longitude = aircraft.get("lat"), aircraft.get("lon")
+    position = (f"{latitude:.3f}, {longitude:.3f}"
+                if isinstance(latitude, (int, float)) and isinstance(longitude, (int, float)) else None)
+    place = (aircraft.get("_place") or {}).get("en")
+    lines = [f"✈️ SQUAWK {code} · {meaning.upper()}", f"{flight} · {now:%d %b %Y, %H:%M} UTC", ""]
+    route = aircraft.get("_route") or {}
+    origin, destination = route.get("origin") or {}, route.get("destination") or {}
+    airline = route.get("airline") or aircraft.get("_airline")
     details = [
-        ("Registration", "Immatricolazione", registration),
-        ("Aircraft type", "Tipo aereo", model),
-        ("Altitude", "Quota", altitude),
-        ("Ground speed", "Velocità al suolo", speed),
-        ("Track", "Direzione", track),
-        ("Position", "Posizione", position),
+        ("Area below (approx.)", f"near {place}" if place else None),
+        ("Position", position),
+        ("Registration", field(aircraft.get("r"))),
+        ("Aircraft", aircraft.get("_model_name") or field(aircraft.get("t"))),
+        ("Operator", airline),
+        ("Altitude", altitude),
+        ("Ground speed", f"{gs:.0f} kt" if isinstance(gs, (int, float)) else field(gs)),
+        ("Track", f"{track:.0f}°" if isinstance(track, (int, float)) else field(track)),
+        ("ICAO", icao),
     ]
-    for en, it, value in details:
-        if value:
-            lines_en.append(f"{en}: {value}")
-            lines_it.append(f"{it}: {value}")
-    place = aircraft.get("_place") or {}
-    if place.get("en"):
-        lines_en.append(f"Area below (approx.): near {place['en']}")
-        lines_it.append(f"Zona sorvolata (circa): vicino a {place.get('it') or place['en']}")
-    lines_en += [f"ICAO: {icao}", "Transponder data does not confirm an incident."]
-    lines_it += [f"ICAO: {icao}", "Il segnale del transponder non conferma un incidente."]
-    photo = aircraft.get('_photo') or {}
-    credit = (f"\nModel photo / Foto del modello: {photo['artist']} · {photo['license']} · {photo['source']}"
-              if photo.get('source') else '')
-    return "\n".join(lines_en) + "\n\n" + "\n".join(lines_it) + "\n\nSource / Fonte: adsb.lol\n" + flight_url(icao.lower(), now) + credit
+    if origin and destination:
+        start = origin.get("iata_code") or origin.get("icao_code") or origin.get("name")
+        end = destination.get("iata_code") or destination.get("icao_code") or destination.get("name")
+        if start and end:
+            details.insert(5, ("Scheduled route (unconfirmed)", f"{start} → {end}"))
+    lines += [f"{label}: {value}" for label, value in details if value]
+    lines += ["", "Transponder data does not confirm an incident.",
+              "", f"Track it: {flight_url(icao.lower(), now)}", "Source: adsb.lol"]
+    photo = aircraft.get("_photo") or {}
+    if photo.get("source"):
+        lines.append(f"Model photo: {photo['artist']} · {photo['license']} · {photo['source']}")
+    lines += ["", f"#SquawkRadar #Squawk{code} #Aviation #ADSB"]
+    return "\n".join(lines)
 
 
 def publish_x(message: str, image: Path) -> None:
