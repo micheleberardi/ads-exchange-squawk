@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sqlite3
 import sys
+import time
 from urllib.parse import quote
 
 import requests
@@ -146,10 +147,67 @@ def publish_facebook(message: str, image: Path, session: requests.Session) -> st
     return post_id
 
 
+def instagram_image(image: Path) -> Path:
+    """Instagram feed posts need a JPEG between 4:5 and 1.91:1; pad the tall card to 4:5."""
+    from PIL import Image, ImageOps
+    output = image.with_name(image.stem + "-instagram.jpg")
+    with Image.open(image) as source:
+        ImageOps.pad(source.convert("RGB"), (1080, 1350), color="#101d2e").save(output, quality=90)
+    return output
+
+
+def publish_instagram(message: str, image: Path, session: requests.Session) -> str:
+    """Publish via the Instagram Graph API.
+
+    Instagram fetches the image from a public URL, so the JPEG is first uploaded to the
+    Facebook Page as an unpublished photo (it does not appear on the Page) and its
+    fbcdn URL is handed to Instagram. Requires a Page access token with
+    instagram_basic and instagram_content_publish.
+    """
+    graph = "https://graph.facebook.com/v21.0"
+    page_id = os.environ["FACEBOOK_PAGE_ID"]
+    token = os.environ["FACEBOOK_PAGE_ACCESS_TOKEN"]
+    ig_id = os.environ["INSTAGRAM_USER_ID"]
+    jpeg = instagram_image(image)
+    with jpeg.open("rb") as photo:
+        response = session.post(f"{graph}/{page_id}/photos",
+                                data={"published": "false", "access_token": token},
+                                files={"source": (jpeg.name, photo, "image/jpeg")}, timeout=45)
+    response.raise_for_status()
+    photo_id = response.json()["id"]
+    response = session.get(f"{graph}/{photo_id}", params={"fields": "images", "access_token": token}, timeout=20)
+    response.raise_for_status()
+    image_url = response.json()["images"][0]["source"]
+    response = session.post(f"{graph}/{ig_id}/media",
+                            data={"image_url": image_url, "caption": message[:2200], "access_token": token},
+                            timeout=45)
+    response.raise_for_status()
+    container = response.json()["id"]
+    for _ in range(12):  # wait up to about a minute for Instagram to process the image
+        response = session.get(f"{graph}/{container}", params={"fields": "status_code", "access_token": token}, timeout=20)
+        response.raise_for_status()
+        status = response.json().get("status_code")
+        if status == "FINISHED":
+            break
+        if status in ("ERROR", "EXPIRED"):
+            raise ValueError(f"Instagram container {container} status {status}")
+        time.sleep(5)
+    else:
+        raise ValueError(f"Instagram container {container} not ready")
+    response = session.post(f"{graph}/{ig_id}/media_publish",
+                            data={"creation_id": container, "access_token": token}, timeout=45)
+    response.raise_for_status()
+    media_id = response.json().get("id")
+    if not media_id:
+        raise ValueError("Instagram did not return a media ID")
+    return media_id
+
+
 def configured(platform: str) -> bool:
     names = {
         "x": ("X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_TOKEN_SECRET"),
         "facebook": ("FACEBOOK_PAGE_ID", "FACEBOOK_PAGE_ACCESS_TOKEN"),
+        "instagram": ("FACEBOOK_PAGE_ID", "FACEBOOK_PAGE_ACCESS_TOKEN", "INSTAGRAM_USER_ID"),
     }[platform]
     return all(os.getenv(name) for name in names)
 
@@ -193,7 +251,8 @@ def run(platforms: list[str], database: Path, map_preview: bool = False) -> int:
         aircraft["_place"] = place_name(aircraft.get("lat"), aircraft.get("lon"),
                                         database.parent / "geocode-cache.json", session)
     if not platforms:
-        print(f"Preview: {len(candidates)} aircraft; Facebook configured: {configured('facebook')}; X configured: {configured('x')}")
+        print(f"Preview: {len(candidates)} aircraft; Facebook configured: {configured('facebook')}; "
+              f"Instagram configured: {configured('instagram')}; X configured: {configured('x')}")
         for (icao, code), aircraft in candidates.items():
             print("\n" + facebook_message(aircraft, code, now))
             if map_preview:
@@ -215,6 +274,9 @@ def run(platforms: list[str], database: Path, map_preview: bool = False) -> int:
                     if platform == "facebook":
                         post_id = publish_facebook(facebook_message(aircraft, code, now), image, session)
                         print(f"Published {icao} squawk {code} to Facebook: {post_id}")
+                    elif platform == "instagram":
+                        media_id = publish_instagram(facebook_message(aircraft, code, now), image, session)
+                        print(f"Published {icao} squawk {code} to Instagram: {media_id}")
                     else:
                         publish_x(x_message(aircraft, code, now), image)
                         print(f"Published {icao} squawk {code} to X")
@@ -230,10 +292,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--publish", action="store_true", help="Publish to X")
     parser.add_argument("--publish-facebook", action="store_true", help="Publish to the Facebook Page")
+    parser.add_argument("--publish-instagram", action="store_true", help="Publish to the linked Instagram account")
     parser.add_argument("--map-preview", action="store_true", help="Save images for current alerts")
     parser.add_argument("--database", type=Path, default=Path("data/sent.sqlite3"))
     args = parser.parse_args()
-    platforms = (["x"] if args.publish else []) + (["facebook"] if args.publish_facebook else [])
+    platforms = ((["x"] if args.publish else []) + (["facebook"] if args.publish_facebook else [])
+                 + (["instagram"] if args.publish_instagram else []))
     return run(platforms, args.database, args.map_preview)
 
 
