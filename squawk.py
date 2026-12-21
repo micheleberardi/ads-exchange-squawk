@@ -187,6 +187,10 @@ def publish_x(message: str, image: Path) -> None:
     client.create_tweet(text=message, media_ids=[media.media_id])
 
 
+# One Graph API version for every Meta call; override with GRAPH_API_VERSION in .env.
+GRAPH = f"https://graph.facebook.com/{os.getenv('GRAPH_API_VERSION', 'v27.0')}"
+
+
 def meta_check(response: requests.Response) -> None:
     """Like raise_for_status, but keeps Meta's own error message (the reason for a 400)."""
     if response.ok:
@@ -206,7 +210,7 @@ def publish_facebook(message: str, image: Path, session: requests.Session) -> st
     token = os.environ["FACEBOOK_PAGE_ACCESS_TOKEN"]
     with image.open("rb") as photo:
         response = session.post(
-            f"https://graph.facebook.com/v27.0/{page_id}/photos",
+            f"{GRAPH}/{page_id}/photos",
             data={"message": message, "access_token": token},
             files={"source": (image.name, photo, "image/png")}, timeout=45,
         )
@@ -234,7 +238,7 @@ def publish_instagram(message: str, image: Path, session: requests.Session) -> s
     fbcdn URL is handed to Instagram. Requires a Page access token with
     instagram_basic and instagram_content_publish.
     """
-    graph = "https://graph.facebook.com/v21.0"
+    graph = GRAPH
     page_id = os.environ["FACEBOOK_PAGE_ID"]
     token = os.environ["FACEBOOK_PAGE_ACCESS_TOKEN"]
     ig_id = os.environ["INSTAGRAM_USER_ID"]
