@@ -1,13 +1,17 @@
 """Find a reusable representative model photo on Wikimedia Commons.
 
-Only licences that allow reuse with attribution and no share-alike are accepted, since
-the photo is composited into the alert card. Results (including "nothing found") are
-cached per type code so Commons is asked at most once a week per model.
+Licences that allow reuse with attribution are accepted, share-alike (CC BY-SA)
+included: most aircraft photos on Commons use it. A card that contains a CC BY-SA
+photo is shared under the same licence, which the credit line on the card states.
+Found photos are cached per type code for a week; a miss is retried after a day.
+
+Check a model by hand:  python photo_commons.py CRJ9
 """
 from __future__ import annotations
 
 from html import unescape
 import json
+import os
 from pathlib import Path
 import re
 import time
@@ -15,7 +19,9 @@ import requests
 
 COMMONS_API = 'https://commons.wikimedia.org/w/api.php'
 USER_AGENT = 'SquawkRadar/0.2 (https://github.com/micheleberardi/ads-exchange-squawk)'
-LICENSES = {'CC BY 4.0', 'CC BY 3.0', 'CC BY 2.5', 'CC BY 2.0', 'CC0', 'Public domain'}
+LICENSES = {'CC BY 4.0', 'CC BY 3.0', 'CC BY 2.5', 'CC BY 2.0', 'CC0', 'Public domain',
+            'CC BY-SA 4.0', 'CC BY-SA 3.0', 'CC BY-SA 2.5', 'CC BY-SA 2.0'}
+DEBUG = bool(os.getenv('PHOTO_DEBUG'))
 
 # ICAO type code -> (display name, search text, key that must appear in the file title).
 # The key is compared with letters and digits only, lower case ("CRJ-700" -> "crj700").
@@ -59,7 +65,12 @@ MODELS = {
     'PC12': ('Pilatus PC-12', 'Pilatus PC-12', 'pc12'), 'B350': ('Beechcraft King Air 350', 'King Air 350', 'kingair'),
     'BE20': ('Beechcraft King Air 200', 'King Air 200', 'kingair'), 'C208': ('Cessna 208 Caravan', 'Cessna 208 Caravan', 'caravan'),
     'C172': ('Cessna 172', 'Cessna 172', '172'), 'C182': ('Cessna 182', 'Cessna 182', '182'),
-    'PA28': ('Piper PA-28 Cherokee', 'Piper PA-28', 'pa28'), 'SR22': ('Cirrus SR22', 'Cirrus SR22', 'sr22'),
+    'PA28': ('Piper PA-28 Cherokee', 'Piper PA-28', 'pa28'), 'P28A': ('Piper PA-28 Cherokee', 'Piper PA-28', 'pa28'),
+    'P28B': ('Piper PA-28 Cherokee', 'Piper PA-28', 'pa28'), 'P28R': ('Piper PA-28R Arrow', 'Piper PA-28R Arrow', 'pa28'),
+    'C150': ('Cessna 150', 'Cessna 150', '150'), 'C152': ('Cessna 152', 'Cessna 152', '152'),
+    'A210': ('Aquila A210', 'Aquila A210', 'a210'), 'AEST': ('Piper Aerostar', 'Piper Aerostar', 'aerostar'),
+    'GLAS': ('Glasair', 'Glasair aircraft', 'glasair'), 'P46T': ('Piper PA-46 Meridian', 'Piper PA-46', 'pa46'),
+    'BE36': ('Beechcraft Bonanza', 'Beechcraft Bonanza', 'bonanza'), 'M20P': ('Mooney M20', 'Mooney M20', 'm20'), 'SR22': ('Cirrus SR22', 'Cirrus SR22', 'sr22'),
     'DA40': ('Diamond DA40', 'Diamond DA40', 'da40'), 'R44': ('Robinson R44', 'Robinson R44', 'r44'),
     'EC35': ('Airbus Helicopters H135', 'Eurocopter EC135', '135'), 'EC45': ('Airbus Helicopters H145', 'Eurocopter EC145', '145'),
     'A139': ('AgustaWestland AW139', 'AgustaWestland AW139', 'aw139'), 'S76': ('Sikorsky S-76', 'Sikorsky S-76', 's76'),
@@ -96,24 +107,31 @@ def model_photo(type_code: str | None, cache: Path, session: requests.Session) -
     name, query, key = entry
     cache.mkdir(parents=True, exist_ok=True)
     meta_file = cache / f'{code}.json'
-    if meta_file.exists() and time.time() - meta_file.stat().st_mtime < 7 * 86400:
+    if meta_file.exists():
         try:
             saved = json.loads(meta_file.read_text())
         except ValueError:
             saved = None
-        if saved is None or Path(saved.get('path', '')).is_file():
+        age = time.time() - meta_file.stat().st_mtime
+        if saved and age < 7 * 86400 and Path(saved.get('path', '')).is_file():
             return saved
+        if saved is None and age < 86400:
+            return None  # recent miss: don't ask Commons again today
     pages = _search(session, query)
     # Best search rank first.
     for page in sorted(pages.values(), key=lambda p: p.get('index', 999)):
         title = page.get('title', '')
         if key not in _plain(title):
+            if DEBUG:
+                print(f'  skip (title lacks "{key}"): {title}')
             continue
         info = (page.get('imageinfo') or [{}])[0]
         meta = info.get('extmetadata') or {}
         license_name = meta.get('LicenseShortName', {}).get('value', '')
         width, height = info.get('thumbwidth') or 0, info.get('thumbheight') or 0
         if license_name not in LICENSES or not info.get('thumburl') or (height and width / height < 1.1):
+            if DEBUG:
+                print(f'  skip (licence "{license_name}", {width}x{height}): {title}')
             continue  # wrong licence, or a portrait shot that crops badly
         artist = re.sub(r'<[^>]*>', '', unescape(meta.get('Artist', {}).get('value', ''))).strip()
         output = cache / f'{code}.jpg'
@@ -128,3 +146,13 @@ def model_photo(type_code: str | None, cache: Path, session: requests.Session) -
         return result
     meta_file.write_text('null')  # remember the miss for a week
     return None
+
+
+if __name__ == '__main__':
+    import sys
+    DEBUG = True
+    for code in sys.argv[1:] or ['B738']:
+        print(f'{code}: {model_name(code) or "type code not in MODELS"}')
+        cache_dir = Path('data/photo-cache')
+        (cache_dir / f'{code.upper()}.json').unlink(missing_ok=True)  # force a fresh search
+        print('  ->', model_photo(code, cache_dir, requests.Session()))

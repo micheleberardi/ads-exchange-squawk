@@ -213,7 +213,9 @@ def render_map(aircraft: dict, code: str, now: datetime, output: Path,
         mask = Image.new('L', pic.size, 0)
         ImageDraw.Draw(mask).rounded_rectangle((0, 0, *pic.size), radius=18, fill=255)
         card.paste(pic, (48, top), mask)
-        credit = ascii_text(f"Model photo: {photo.get('artist') or 'Wikimedia Commons'} / {photo.get('license', '')}")
+        licence = str(photo.get('license', ''))
+        credit = ascii_text(f"Model photo: {photo.get('artist') or 'Wikimedia Commons'} / {licence}"
+                            + ("  ·  card shared under the same licence" if 'SA' in licence else ''))
         text, f = fit(draw, credit, medium, 16, 420, 12)
         draw.text((48, top + 312), text, fill=MUTED, font=f)
         draw.text((48, top + 334), 'Representative of the model, not this aircraft', fill=MUTED, font=medium(16))
