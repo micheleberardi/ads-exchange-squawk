@@ -242,6 +242,10 @@ def main() -> int:
     parser.add_argument("--publish-instagram", action="store_true")
     parser.add_argument("--map-preview", action="store_true", help="render cards without publishing")
     parser.add_argument("--max-posts", type=int, default=10, help="most events to publish per day")
+    parser.add_argument("--per-run", type=int, default=1,
+                        help="most events to publish per run (cron hourly spreads them through the day)")
+    parser.add_argument("--allow-7500", action="store_true",
+                        help="also publish 7500 (hijack) events; by default they are listed for review only")
     parser.add_argument("--min-seconds", type=int, default=60, help="shortest squawk worth keeping")
     parser.add_argument("--rescan", action="store_true", help="download again even if already scanned")
     parser.add_argument("--database", type=Path, default=Path("data/sent.sqlite3"))
@@ -292,12 +296,18 @@ def main() -> int:
                    "PRIMARY KEY (icao, code, platform))")
         # Count this day's events already out, so hourly runs never go past --max-posts in total.
         posted = sum(1 for e in ranked if any(already_sent(db, e, p) for p in platforms))
+        this_run = 0
         for e in ranked:
             todo = [p for p in platforms if not already_sent(db, e, p)]
             if not todo:
                 continue
-            if posted >= args.max_posts:
+            if e["code"] == "7500" and not args.allow_7500:
+                print(f"Held for review (7500 is not published automatically): {e['hex']} "
+                      f"{(e.get('flight') or '').strip()}  - rerun with --allow-7500 to post it")
+                continue
+            if posted >= args.max_posts or this_run >= args.per_run:
                 break
+            this_run += 1
             aircraft = as_aircraft(e, data_dir, session)
             when = datetime.fromtimestamp(e["start"], timezone.utc)
             try:
