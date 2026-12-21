@@ -187,6 +187,20 @@ def publish_x(message: str, image: Path) -> None:
     client.create_tweet(text=message, media_ids=[media.media_id])
 
 
+def meta_check(response: requests.Response) -> None:
+    """Like raise_for_status, but keeps Meta's own error message (the reason for a 400)."""
+    if response.ok:
+        return
+    try:
+        error = response.json().get("error") or {}
+        detail = (f"{error.get('message')} (code {error.get('code')}, "
+                  f"subcode {error.get('error_subcode')}) {error.get('error_user_msg') or ''}").strip()
+    except ValueError:
+        detail = response.text[:300]
+    raise requests.HTTPError(f"{response.status_code} from {response.url.split('?')[0]}: {detail}",
+                             response=response)
+
+
 def publish_facebook(message: str, image: Path, session: requests.Session) -> str:
     page_id = os.environ["FACEBOOK_PAGE_ID"]
     token = os.environ["FACEBOOK_PAGE_ACCESS_TOKEN"]
@@ -196,7 +210,7 @@ def publish_facebook(message: str, image: Path, session: requests.Session) -> st
             data={"message": message, "access_token": token},
             files={"source": (image.name, photo, "image/png")}, timeout=45,
         )
-    response.raise_for_status()
+    meta_check(response)
     post_id = response.json().get("post_id")
     if not post_id:
         raise ValueError("Facebook did not return a post ID")
@@ -229,19 +243,19 @@ def publish_instagram(message: str, image: Path, session: requests.Session) -> s
         response = session.post(f"{graph}/{page_id}/photos",
                                 data={"published": "false", "access_token": token},
                                 files={"source": (jpeg.name, photo, "image/jpeg")}, timeout=45)
-    response.raise_for_status()
+    meta_check(response)
     photo_id = response.json()["id"]
     response = session.get(f"{graph}/{photo_id}", params={"fields": "images", "access_token": token}, timeout=20)
-    response.raise_for_status()
+    meta_check(response)
     image_url = response.json()["images"][0]["source"]
     response = session.post(f"{graph}/{ig_id}/media",
                             data={"image_url": image_url, "caption": message[:2200], "access_token": token},
                             timeout=45)
-    response.raise_for_status()
+    meta_check(response)
     container = response.json()["id"]
     for _ in range(12):  # wait up to about a minute for Instagram to process the image
         response = session.get(f"{graph}/{container}", params={"fields": "status_code", "access_token": token}, timeout=20)
-        response.raise_for_status()
+        meta_check(response)
         status = response.json().get("status_code")
         if status == "FINISHED":
             break
@@ -252,7 +266,7 @@ def publish_instagram(message: str, image: Path, session: requests.Session) -> s
         raise ValueError(f"Instagram container {container} not ready")
     response = session.post(f"{graph}/{ig_id}/media_publish",
                             data={"creation_id": container, "access_token": token}, timeout=45)
-    response.raise_for_status()
+    meta_check(response)
     media_id = response.json().get("id")
     if not media_id:
         raise ValueError("Instagram did not return a media ID")
