@@ -157,6 +157,7 @@ def facebook_message(aircraft: dict, code: str, now: datetime) -> str:
         ("Altitude", altitude),
         ("Ground speed", f"{gs:.0f} kt" if isinstance(gs, (int, float)) else field(gs)),
         ("Track", f"{track:.0f}°" if isinstance(track, (int, float)) else field(track)),
+        ("Code held for", f"{aircraft['_duration_min']} min" if aircraft.get("_duration_min") else None),
         ("ICAO", icao),
     ]
     if origin and destination:

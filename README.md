@@ -39,3 +39,21 @@ For supported aircraft type codes, the renderer looks for a representative model
 The program captures the adsb.lol globe when the displayed aircraft and squawk match the API result. If that view is unavailable, it renders a custom OpenStreetMap image with an aircraft detail panel. Available fields include flight, registration, aircraft type, altitude, ground speed, direction, position, and emergency status. Missing fields are omitted. A route is shown only when the source itself has a trace. Map tiles are cached for at least seven days and attribution is included in the image.
 
 The free adsb.lol no-key limit is currently 500 requests per day per IP. Three queries per ten-minute cycle use 432 per day, leaving limited room for other requests from the same IP.
+
+## Daily archive (yesterday's emergencies)
+
+Live checks see only the squawks active at each check. `history.py` catches the rest: it streams
+adsb.lol's daily open-data archive (ODbL, about 3-4 GB, never written to disk) from
+`github.com/adsblol/globe_history_<year>`, keeps every aircraft that squawked 7500, 7600 or 7700
+for at least a minute, and drops fixed ground transmitters (type TWR, GND) and aircraft that never
+left the ground. Results are saved in `data/history/<date>.json`, so publishing never downloads twice.
+
+```sh
+python history.py                 # scan yesterday (UTC) and list its events
+python history.py --map-preview   # also render the cards (data/maps/history/)
+python history.py --publish-facebook --publish-instagram   # post up to 10, longest first
+```
+
+Events already posted live within 12 hours are skipped. Cards from the archive show the flight path
+around the emergency and how long the code was held. The archive for a day is usually uploaded the
+following day; until then the script says so and exits, so it can run hourly from cron.

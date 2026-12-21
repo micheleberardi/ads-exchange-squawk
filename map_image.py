@@ -66,19 +66,23 @@ def world_xy(lat: float, lon: float, zoom: int = ZOOM) -> tuple[float, float]:
 
 def _map_layer(lat, lon, airports, trace, track, color, session, cache, map_height) -> Image.Image:
     MAP_HEIGHT = map_height
+    # Zoom out until the airports and the flight path (if any) fit around the aircraft.
+    fit_points = [(y, x) for y, x, _ in airports] if len(airports) == 2 else []
+    fit_points += list(trace or [])
     zoom = ZOOM
-    if len(airports) == 2:
+    cx, cy = world_xy(lat, lon, zoom)
+    if fit_points:
         for candidate_zoom in range(ZOOM, 1, -1):
-            pts = [world_xy(y, x, candidate_zoom) for y, x, _ in airports] + [world_xy(lat, lon, candidate_zoom)]
+            pts = [world_xy(y, x, candidate_zoom) for y, x in fit_points] + [world_xy(lat, lon, candidate_zoom)]
             if max(p[0] for p in pts) - min(p[0] for p in pts) < WIDTH - 160 and \
-               max(p[1] for p in pts) - min(p[1] for p in pts) < MAP_HEIGHT - 160:
+               max(p[1] for p in pts) - min(p[1] for p in pts) < MAP_HEIGHT - 200:
                 zoom = candidate_zoom
                 break
-    cx, cy = world_xy(lat, lon, zoom)
-    if len(airports) == 2:
-        pts = [world_xy(y, x, zoom) for y, x, _ in airports] + [(cx, cy)]
+        else:
+            zoom = 2
+        pts = [world_xy(y, x, zoom) for y, x in fit_points] + [world_xy(lat, lon, zoom)]
         cx = (min(p[0] for p in pts) + max(p[0] for p in pts)) / 2
-        cy = (min(p[1] for p in pts) + max(p[1] for p in pts)) / 2
+        cy = (min(p[1] for p in pts) + max(p[1] for p in pts)) / 2 + 30  # room for the place label
     left, top = cx - WIDTH / 2, cy - MAP_HEIGHT / 2
     layer = Image.new('RGB', (WIDTH, MAP_HEIGHT), PANEL)
     cache.mkdir(parents=True, exist_ok=True)
@@ -199,6 +203,8 @@ def render_map(aircraft: dict, code: str, now: datetime, output: Path,
         ('TRACK', f'{track:.0f}°' if isinstance(track, (int, float)) else track),
         ('ICAO HEX', str(aircraft.get('hex') or '').upper() or None),
     ]
+    if aircraft.get('_duration_min'):
+        stats.append(('CODE HELD', f"{aircraft['_duration_min']} min"))
     top = MAP_TOP + MAP_HEIGHT + 34
     row_h = 110 if has_photo else 100
     if has_photo:
@@ -222,7 +228,7 @@ def render_map(aircraft: dict, code: str, now: datetime, output: Path,
         text, f = fit(draw, shown, bold, 34, col_w - 20, 20)
         draw.text((x, y + 26), text, fill=TEXT if shown != 'n/a' else MUTED, font=f)
 
-    lower = top + (3 if cols == 2 else 2) * row_h
+    lower = top + -(-len(stats) // cols) * row_h
     airline = route.get('airline') or aircraft.get('_airline')
     if origin and destination:
         def label(a): return ascii_text(a.get('iata_code') or a.get('icao_code') or a.get('name') or '?')
