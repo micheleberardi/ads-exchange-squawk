@@ -295,6 +295,9 @@ def render_image(aircraft: dict, code: str, now: datetime, database: Path, sessi
         aircraft['_photo'] = model_photo(aircraft.get('t'), database.parent / 'photo-cache', session)
     except (requests.RequestException, ValueError):
         aircraft['_photo'] = None
+    if not aircraft.get('_photo'):
+        reason = 'type code not in the model list' if not aircraft['_model_name'] else 'nothing suitable on Wikimedia Commons'
+        print(f"No model photo for {icao} type {aircraft.get('t') or '?'}: {reason}", file=sys.stderr)
     try:
         return render_map(aircraft, code, now, database.parent / "maps" / f"{icao}-{code}.png",
                           database.parent / "tile-cache", session)

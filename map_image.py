@@ -153,7 +153,7 @@ def render_map(aircraft: dict, code: str, now: datetime, output: Path,
     photo_path = photo.get('path')
     has_photo = bool(photo_path and Path(photo_path).is_file())
     # Without a photo the details need less room, so the map grows to fill it.
-    MAP_HEIGHT = 560 if has_photo else 720
+    MAP_HEIGHT = 640 if has_photo else 780
     card = Image.new('RGB', (WIDTH, HEIGHT), NAVY)
     card.paste(_map_layer(lat, lon, airports, trace, aircraft.get('track'), color,
                           session or requests.Session(), cache, MAP_HEIGHT), (0, MAP_TOP))
@@ -214,11 +214,12 @@ def render_map(aircraft: dict, code: str, now: datetime, output: Path,
         ImageDraw.Draw(mask).rounded_rectangle((0, 0, *pic.size), radius=18, fill=255)
         card.paste(pic, (48, top), mask)
         licence = str(photo.get('license', ''))
-        credit = ascii_text(f"Model photo: {photo.get('artist') or 'Wikimedia Commons'} / {licence}"
-                            + ("  ·  card shared under the same licence" if 'SA' in licence else ''))
-        text, f = fit(draw, credit, medium, 16, 420, 12)
+        credit = ascii_text(f"Model photo: {photo.get('artist') or 'Wikimedia Commons'} / {licence}")
+        text, f = fit(draw, credit, medium, 17, 420, 12)
         draw.text((48, top + 312), text, fill=MUTED, font=f)
-        draw.text((48, top + 334), 'Representative of the model, not this aircraft', fill=MUTED, font=medium(16))
+        note = 'Same model, not this aircraft' + ('  ·  card under the same licence' if 'SA' in licence else '')
+        text, f = fit(draw, note, medium, 15, 420, 11)
+        draw.text((48, top + 336), text, fill=MUTED, font=f)
         x0, cols, col_w = 500, 2, 266
     else:
         x0, cols, col_w = 48, 3, 328
@@ -243,11 +244,15 @@ def render_map(aircraft: dict, code: str, now: datetime, output: Path,
         text, f = fit(draw, ascii_text(airline), bold, 30, WIDTH - 48 - x0, 18)
         draw.text((x0, lower + 26), text, fill=TEXT, font=f)
 
-    # Footer
-    draw.line((48, HEIGHT - 92, WIDTH - 48, HEIGHT - 92), fill=PANEL, width=2)
-    draw.text((48, HEIGHT - 76), 'Transponder data does not confirm an incident.', fill=TEXT, font=medium(22))
+    # Data credits, required by the OpenStreetMap and adsb.lol (ODbL) licences: kept small,
+    # in the map's bottom-right corner like any web map.
     source = ascii_text(aircraft.get('_data_source') or 'adsb.lol')
-    draw.text((48, HEIGHT - 42), f'Data: {source}  ·  Map © OpenStreetMap contributors', fill=MUTED, font=medium(17))
+    credit = f'© OpenStreetMap contributors  ·  Data: {source}'
+    credit_font = medium(15)
+    credit_w = draw.textlength(credit, font=credit_font)
+    cx0, cy0 = WIDTH - 16 - credit_w - 16, MAP_TOP + MAP_HEIGHT - 34
+    draw.rounded_rectangle((cx0, cy0, WIDTH - 16, cy0 + 24), radius=8, fill=NAVY)
+    draw.text((cx0 + 8, cy0 + 3), credit, fill=MUTED, font=credit_font)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     card.save(output)
