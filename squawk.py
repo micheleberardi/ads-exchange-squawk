@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 from datetime import datetime, timezone
 import os
 from pathlib import Path
@@ -32,9 +33,28 @@ class RateLimited(Exception):
 
 
 # adsb.lol counts requests per IP: IPv4 and IPv6 each get their own daily quota.
-# Try IPv4 first and move to IPv6 when IPv4 is rate limited.
-_FAMILIES = (socket.AF_INET, socket.AF_INET6)
-_family_index = 0
+# Use IPv4 first; when it is rate limited, remember until when and use IPv6.
+_FAMILIES = {"ipv4": socket.AF_INET, "ipv6": socket.AF_INET6}
+_blocked: dict[str, float] = {}  # family name -> unix time when its quota resets
+_state_file: Path | None = None
+
+
+def _load_blocked(path: Path) -> None:
+    global _state_file
+    _state_file = path
+    try:
+        saved = json.loads(path.read_text())
+    except (OSError, ValueError):
+        saved = {}
+    now = time.time()
+    _blocked.clear()
+    _blocked.update({k: float(v) for k, v in saved.items() if k in _FAMILIES and float(v) > now})
+
+
+def _save_blocked() -> None:
+    if _state_file is not None:
+        _state_file.parent.mkdir(parents=True, exist_ok=True)
+        _state_file.write_text(json.dumps(_blocked))
 
 
 def _get_with_family(url: str, headers: dict, family: int) -> requests.Response:
@@ -48,22 +68,28 @@ def _get_with_family(url: str, headers: dict, family: int) -> requests.Response:
 
 
 def fetch_aircraft(session: requests.Session, code: str) -> list[dict]:
-    global _family_index
     headers = {"X-API-Key": os.environ["ADSBLOL_API_KEY"]} if os.getenv("ADSBLOL_API_KEY") else {}
     url = f"{API_BASE}/v2/sqk/{code}"
-    reset = 0
-    while True:
+    response = None
+    for name, family in _FAMILIES.items():
+        if _blocked.get(name, 0) > time.time():
+            continue  # this family's quota is used up; don't waste a request on it
         try:
-            response = _get_with_family(url, headers, _FAMILIES[_family_index])
+            response = _get_with_family(url, headers, family)
         except requests.ConnectionError:
             response = None  # e.g. no IPv6 route; try the other family
-        if response is not None and response.status_code != 429:
-            break
-        if response is not None:
-            reset = max(reset, int(response.headers.get("x-ratelimit-reset", "600") or 600))
-        if _family_index + 1 >= len(_FAMILIES):
-            raise RateLimited(reset or 600)
-        _family_index += 1
+            continue
+        if response.status_code == 429:
+            reset = int(response.headers.get("x-ratelimit-reset", "600") or 600)
+            _blocked[name] = time.time() + reset
+            _save_blocked()
+            print(f"adsb.lol: {name} quota used up, switching (resets in {reset // 60} min)", file=sys.stderr)
+            response = None
+            continue
+        break
+    if response is None:
+        waits = [t - time.time() for t in _blocked.values()]
+        raise RateLimited(int(min(waits)) if len(_blocked) == len(_FAMILIES) and waits else 600)
     response.raise_for_status()
     payload = response.json()
     if not isinstance(payload, dict) or not isinstance(payload.get("ac"), list):
@@ -265,13 +291,9 @@ def run(platforms: list[str], database: Path, map_preview: bool = False) -> int:
             return 2
     session = requests.Session()
     now = datetime.now(timezone.utc)
-    pause_file = database.parent / "ratelimit-until.txt"
-    try:
-        paused_until = float(pause_file.read_text().strip())
-    except (OSError, ValueError):
-        paused_until = 0.0
-    if time.time() < paused_until:
-        minutes = round((paused_until - time.time()) / 60)
+    _load_blocked(database.parent / "ratelimit.json")
+    if len(_blocked) == len(_FAMILIES):
+        minutes = round((min(_blocked.values()) - time.time()) / 60)
         print(f"adsb.lol rate limited on IPv4 and IPv6; skipping check for about {minutes} more min")
         return 0
     candidates: dict[tuple[str, str], dict] = {}
@@ -282,8 +304,6 @@ def run(platforms: list[str], database: Path, map_preview: bool = False) -> int:
                 if icao and str(aircraft.get("squawk") or "").zfill(4) == code:
                     candidates[(icao, code)] = aircraft
     except RateLimited as exc:
-        pause_file.parent.mkdir(parents=True, exist_ok=True)
-        pause_file.write_text(str(time.time() + exc.reset_seconds))
         print(f"{exc}; pausing checks until then", file=sys.stderr)
         return 1
     except (requests.RequestException, ValueError) as exc:
