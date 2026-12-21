@@ -139,8 +139,6 @@ def facebook_message(aircraft: dict, code: str, now: datetime) -> str:
         if start and end:
             details.insert(5, ("Scheduled route (unconfirmed)", f"{start} → {end}"))
     lines += [f"{label}: {value}" for label, value in details if value]
-    lines += ["", "Transponder data does not confirm an incident.",
-              "", f"Track it: {flight_url(icao.lower(), now)}", "Source: adsb.lol"]
     photo = aircraft.get("_photo") or {}
     if photo.get("source"):
         lines.append(f"Model photo: {photo['artist']} · {photo['license']} · {photo['source']}")
@@ -292,9 +290,12 @@ def run(platforms: list[str], database: Path, map_preview: bool = False) -> int:
         print(f"adsb.lol fetch failed: {exc}", file=sys.stderr)
         return 1
     from geo_place import place_name
+    from flight_route import flight_route
     for aircraft in candidates.values():
         aircraft["_place"] = place_name(aircraft.get("lat"), aircraft.get("lon"),
                                         database.parent / "geocode-cache.json", session)
+        aircraft["_route"] = flight_route(aircraft.get("flight"), aircraft.get("lat"), aircraft.get("lon"),
+                                          database.parent / "route-cache.json", session)
     if not platforms:
         print(f"Preview: {len(candidates)} aircraft; Facebook configured: {configured('facebook')}; "
               f"Instagram configured: {configured('instagram')}; X configured: {configured('x')}")
