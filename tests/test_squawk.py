@@ -109,6 +109,14 @@ class LiveRun(unittest.TestCase):
             self.run_live([[plane()]])
             self.assertEqual(self.posted, [])
 
+    def test_first_run_after_an_update_does_not_repeat_old_alerts(self):
+        self.run_live([[plane()], [plane()]])
+        self.age_log(100)
+        with contextlib.closing(squawk.open_log(self.database)) as db, db:
+            db.execute("DROP TABLE seen")  # as written by the previous version
+        self.run_live([[plane()], [plane()]])
+        self.assertEqual(self.posted, [])
+
     def test_failed_post_is_retried_and_hides_the_token(self):
         def fail(*_args):
             raise requests.ConnectionError("url: /photos?access_token=SECRET_TOKEN_1")

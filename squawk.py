@@ -448,8 +448,14 @@ def open_log(database: Path) -> sqlite3.Connection:
     db.execute("CREATE TABLE IF NOT EXISTS sent (icao TEXT, code TEXT, platform TEXT, sent_at TEXT, "
                "PRIMARY KEY (icao, code, platform))")
     # When a posted alert was last still active, so one long emergency is posted only once.
-    db.execute("CREATE TABLE IF NOT EXISTS seen (icao TEXT, code TEXT, platform TEXT, last_seen TEXT, "
-               "PRIMARY KEY (icao, code, platform))")
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='seen'").fetchone():
+        db.execute("CREATE TABLE IF NOT EXISTS seen (icao TEXT, code TEXT, platform TEXT, last_seen TEXT, "
+                   "PRIMARY KEY (icao, code, platform))")
+        # A log from before this table: count its alerts as just seen, so the first run after
+        # an update does not repeat the ones that are still active.
+        db.execute("INSERT OR IGNORE INTO seen SELECT icao, code, platform, ? FROM sent",
+                   (datetime.now(timezone.utc).isoformat(),))
+        db.commit()
     return db
 
 

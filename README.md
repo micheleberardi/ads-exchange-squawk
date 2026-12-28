@@ -38,6 +38,12 @@ The post image is a bilingual map card with the aircraft's observed position, fl
 
 For supported aircraft type codes, the renderer looks for a representative model photo on Wikimedia Commons, displays the photographer and license on the card, and links the photo source in the Facebook caption. The photo may depict a different aircraft of the same model. The map uses OpenStreetMap tiles and attributes their contributors. Photos from Planespotters.net are not copied into social posts.
 
+## Updating the server
+
+`scripts/update-server.sh`, run on the server, tests the new version from GitHub in a temporary
+folder and changes nothing; with `--apply` it also saves the delivery log and switches to it. Cron
+and `.env` are left alone. Narrated reels need macOS: elsewhere reels are silent and need `ffmpeg`.
+
 ## Images and data
 
 The program captures the adsb.lol globe when the displayed aircraft and squawk match the API result. If that view is unavailable, it renders a custom OpenStreetMap image with an aircraft detail panel. Available fields include flight, registration, aircraft type, altitude, ground speed, direction, position, and emergency status. Missing fields are omitted. A route is shown only when the source itself has a trace. Map tiles are cached for at least seven days and attribution is included in the image.
