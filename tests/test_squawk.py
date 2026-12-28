@@ -1,0 +1,381 @@
+"""Offline tests: no network, nothing is published.   python -m unittest discover tests"""
+from __future__ import annotations
+
+import contextlib
+from datetime import datetime, timedelta, timezone
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+import requests
+from PIL import Image, ImageDraw
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import history
+import map_image
+import reel
+import squawk
+import voice
+from flight_route import airline_name
+from photo_commons import model_name
+
+NOW = datetime(2026, 12, 28, 10, 0, tzinfo=timezone.utc)
+ROUTE = {"origin": {"iata_code": "FCO", "latitude": 41.8, "longitude": 12.25},
+         "destination": {"iata_code": "ATH", "latitude": 37.94, "longitude": 23.94},
+         "airline": "Example Airlines"}
+
+
+def plane(code="7700", **extra):
+    return {"hex": "4bf26b", "squawk": code, "flight": "TST123", "r": "TC-ABC", "t": "B738",
+            "lat": 41.2, "lon": 14.1, "alt_baro": 36000, "gs": 447.2, "track": 120.0, **extra}
+
+
+class LiveRun(unittest.TestCase):
+    """run() with the network replaced: `checks` is what each adsb.lol check returns."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.database = Path(self.tmp.name) / "data" / "sent.sqlite3"
+
+    def run_live(self, checks, publish=None, **options):
+        self.posted, self.out, self.err = [], io.StringIO(), io.StringIO()
+        checks = iter(checks)
+        current = {}
+
+        def fetch(_session, code):
+            if code == "7500" or not current.get("all"):
+                current["list"], current["all"] = next(checks), True
+            return [dict(a) for a in current["list"] if a["squawk"] == code]
+
+        def sleep(_seconds):
+            current["all"] = False  # the next fetch belongs to the confirmation check
+
+        def post(message, _image, _session):
+            self.posted.append(message)
+            return "post-1"
+
+        with mock.patch.multiple(squawk, fetch_aircraft=fetch, configured=lambda _p: True,
+                                 add_details=lambda *a: None, render_image=lambda *a: Path("card.png"),
+                                 publish_facebook=publish or post), \
+                mock.patch.object(squawk.time, "sleep", sleep), \
+                contextlib.redirect_stdout(self.out), contextlib.redirect_stderr(self.err):
+            return squawk.run(["facebook"], self.database, **options)
+
+    def age_log(self, hours):
+        with contextlib.closing(squawk.open_log(self.database)) as db, db:
+            for table, column in (("sent", "sent_at"), ("seen", "last_seen")):
+                for (when,) in db.execute(f"SELECT {column} FROM {table}").fetchall():
+                    older = datetime.fromisoformat(when) - timedelta(hours=hours)
+                    db.execute(f"UPDATE {table} SET {column}=?", (older.isoformat(),))
+
+    def test_confirmed_alert_is_posted_once(self):
+        self.assertEqual(self.run_live([[plane()], [plane()]]), 0)
+        self.assertEqual(len(self.posted), 1)
+        self.run_live([[plane()]])
+        self.assertEqual(self.posted, [])
+
+    def test_code_gone_after_a_minute_is_not_posted(self):
+        self.assertEqual(self.run_live([[plane()], []]), 0)
+        self.assertEqual(self.posted, [])
+
+    def test_7500_is_held_unless_allowed(self):
+        self.run_live([[plane("7500")]])
+        self.assertEqual(self.posted, [])
+        self.assertIn("Held for review", self.out.getvalue())
+        self.run_live([[plane("7500")], [plane("7500")]], allow_7500=True)
+        self.assertEqual(len(self.posted), 1)
+
+    def test_ground_transmitters_and_parked_aircraft_are_ignored(self):
+        self.run_live([[plane(t="TWR"), plane(hex="aaaaaa", alt_baro="ground", gs=0)]])
+        self.assertEqual(self.posted, [])
+
+    def test_new_alert_is_possible_after_twelve_hours_away(self):
+        self.run_live([[plane()], [plane()]])
+        self.age_log(13)
+        self.run_live([[plane()], [plane()]])
+        self.assertEqual(len(self.posted), 1)
+
+    def test_long_emergency_is_not_reposted(self):
+        self.run_live([[plane()], [plane()]])
+        for _ in range(3):  # still active 10, 20 and 30 hours later
+            self.age_log(10)
+            self.run_live([[plane()]])
+            self.assertEqual(self.posted, [])
+
+    def test_failed_post_is_retried_and_hides_the_token(self):
+        def fail(*_args):
+            raise requests.ConnectionError("url: /photos?access_token=SECRET_TOKEN_1")
+        with mock.patch.dict(os.environ, {"FACEBOOK_PAGE_ACCESS_TOKEN": "SECRET_TOKEN_1"}):
+            self.assertEqual(self.run_live([[plane()], [plane()]], publish=fail), 1)
+        self.assertIn("[hidden]", self.err.getvalue())
+        self.assertNotIn("SECRET_TOKEN_1", self.err.getvalue())
+        self.run_live([[plane()], [plane()]])
+        self.assertEqual(len(self.posted), 1)
+
+
+class Meta(unittest.TestCase):
+    def test_token_is_never_in_the_url(self):
+        with self.assertRaises(requests.ConnectionError) as caught:
+            with mock.patch.object(squawk, "GRAPH", "http://127.0.0.1:9"):
+                squawk.meta_get(requests.Session(), "1", "images", "SECRET_TOKEN_1")
+        self.assertNotIn("SECRET_TOKEN_1", str(caught.exception))
+
+
+class Reply(requests.Response):
+    def __init__(self, body, status=200):
+        super().__init__()
+        self.status_code, self._content, self.url = status, json.dumps(body).encode(), "https://graph.test/x"
+
+
+class FakeMeta:
+    """Stands in for requests.Session: records every call and answers from `answers`."""
+
+    def __init__(self, answers):
+        self.answers, self.calls = answers, []
+
+    def _answer(self, method, url, **kwargs):
+        data = kwargs.get("data")
+        if hasattr(data, "read"):
+            data = data.read()
+        self.calls.append((method, url, data, kwargs.get("headers") or {}))
+        for match, replies in self.answers:
+            if match in f"{method} {url} {data if isinstance(data, dict) else ''}":
+                reply = replies.pop(0) if len(replies) > 1 else replies[0]
+                if isinstance(reply, Exception):
+                    raise reply
+                return Reply(reply)
+        raise AssertionError(f"unexpected call: {method} {url}")
+
+    def post(self, url, **kwargs):
+        return self._answer("POST", url, **kwargs)
+
+    def get(self, url, **kwargs):
+        return self._answer("GET", url, **kwargs)
+
+
+class ReelPublishing(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.video = Path(tmp.name) / "reel.mp4"
+        self.video.write_bytes(b"video-bytes")
+        for patcher in (mock.patch.dict(os.environ, {"FACEBOOK_PAGE_ID": "PAGE", "INSTAGRAM_USER_ID": "IG",
+                                                     "FACEBOOK_PAGE_ACCESS_TOKEN": "SECRET_TOKEN_1"}),
+                        mock.patch.object(squawk.time, "sleep", lambda _s: None)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def instagram(self, publish, status=({"status_code": "IN_PROGRESS"}, {"status_code": "FINISHED"})):
+        return FakeMeta([("/IG/media_publish", [publish]), ("/IG/media ", [{"id": "C1"}]),
+                         ("ig-api-upload", [{"success": True}]), ("GET", list(status))])
+
+    def test_instagram_reel_is_uploaded_processed_and_published(self):
+        meta = self.instagram({"id": "M1"})
+        self.assertEqual(squawk.publish_instagram_reel("caption", self.video, meta), "M1")
+        create, upload = meta.calls[0], meta.calls[1]
+        self.assertEqual((create[2]["media_type"], create[2]["upload_type"], create[2]["is_ai_generated"]),
+                         ("REELS", "resumable", "true"))
+        self.assertTrue(upload[1].startswith("https://rupload.facebook.com/ig-api-upload/v"))
+        self.assertTrue(upload[1].endswith("/C1"))
+        self.assertEqual((upload[2], upload[3]["file_size"], upload[3]["offset"]), (b"video-bytes", "11", "0"))
+        self.assertFalse(any("SECRET_TOKEN_1" in url for _m, url, _d, _h in meta.calls))
+
+    def test_instagram_lost_answer_does_not_cause_a_second_post(self):
+        meta = self.instagram(requests.Timeout("lost"), ({"status_code": "FINISHED"}, {"status_code": "PUBLISHED"}))
+        self.assertIn("C1", squawk.publish_instagram_reel("caption", self.video, meta))
+
+    def test_instagram_processing_error_is_not_published(self):
+        meta = self.instagram({"id": "M1"}, ({"status_code": "ERROR"},))
+        with self.assertRaises(ValueError):
+            squawk.publish_instagram_reel("caption", self.video, meta)
+        self.assertFalse(any("media_publish" in url for _m, url, _d, _h in meta.calls))
+
+    def facebook(self, status):
+        return FakeMeta([("'start'", [{"video_id": "V1"}]), ("video-upload", [{"success": True}]),
+                         ("'finish'", [{"success": True}]), ("GET", [{"status": status}])])
+
+    def test_facebook_reel_goes_through_the_three_steps(self):
+        meta = self.facebook({"video_status": "ready"})
+        self.assertEqual(squawk.publish_facebook_reel("caption", self.video, meta), "V1")
+        self.assertEqual(meta.calls[2][2]["video_state"], "PUBLISHED")
+        self.assertEqual(meta.calls[2][2]["description"], "caption")
+
+    def test_facebook_processing_error_is_reported(self):
+        with self.assertRaises(ValueError):
+            squawk.publish_facebook_reel("c", self.video, self.facebook({"processing_phase": {"error": {"message": "x"}}}))
+
+
+class ReelRun(unittest.TestCase):
+    def run_history(self, *options, expected=0, **changes):
+        """history.main() on one saved event, with rendering and Meta replaced."""
+        self.posts, out = [], io.StringIO()
+        aircraft, event = reel.demo_flight()
+        event = {**event, "flight": "DEMO123", "t": "B738", **changes}
+        (self.data / "history").mkdir(exist_ok=True)
+        (self.data / "history" / "2026-12-27.json").write_text(json.dumps([event]))
+        post = lambda kind: lambda *args, **kwargs: self.posts.append((kind, args[0])) or "id"
+        argv = ["history.py", "--date", "2026-12-27", "--database", str(self.data / "sent.sqlite3"), *options]
+        with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(out), \
+                mock.patch.object(history, "as_aircraft", lambda *a: dict(aircraft)), \
+                mock.patch.object(history, "render", lambda *a: Path("card.png")), \
+                mock.patch.object(reel, "render_reel", lambda *a: Path("reel.mp4")), \
+                mock.patch.object(voice, "available", lambda: True), \
+                mock.patch.multiple(squawk, configured=lambda _p: True, publish_instagram=post("card"),
+                                    publish_facebook=post("card"), publish_instagram_reel=post("reel"),
+                                    publish_facebook_reel=post("reel")):
+            self.assertEqual(history.main(), expected)
+        return out.getvalue()
+
+    def test_dry_run_then_reel_once_then_card_separately(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.data = Path(tmp)
+            flags = ("--publish-instagram", "--as-reels")
+            self.assertIn("DRY RUN", self.run_history(*flags, "--dry-run"))
+            self.assertEqual(self.posts, [])
+            self.run_history(*flags)
+            self.assertEqual([kind for kind, _ in self.posts], ["reel"])
+            self.assertIn(voice.LABEL, self.posts[0][1])
+            self.run_history(*flags)
+            self.assertEqual(self.posts, [])
+            self.run_history("--publish-instagram")
+            self.assertEqual([kind for kind, _ in self.posts], ["card"])
+
+
+    def test_parked_aircraft_get_no_reel_and_one_flight_can_be_chosen(self):
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
+            self.data = Path(tmp)
+            flags = ("--publish-instagram", "--as-reels")
+            self.run_history(*flags, path=[(44.1, -123.2)] * 5, path_times=[1, 2, 3, 4, 5])
+            self.assertEqual(self.posts, [])
+            self.run_history(*flags, "--only", "OTHER1", expected=2)
+            self.assertEqual(self.posts, [])
+            self.run_history(*flags, "--only", "demo123")
+            self.assertEqual(len(self.posts), 1)
+
+
+class Text(unittest.TestCase):
+    def test_every_caption_says_unconfirmed(self):
+        for code in squawk.CODES:
+            self.assertIn(squawk.DISCLAIMER, squawk.facebook_message(plane(code), code, NOW))
+            self.assertIn("unconfirmed", squawk.x_message(plane(code), code, NOW))
+
+
+class Card(unittest.TestCase):
+    def test_all_text_stays_inside_the_card(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            photo = Path(tmp) / "photo.jpg"
+            Image.new("RGB", (800, 533)).save(photo)
+            credit = {"path": str(photo), "artist": "A", "license": "CC BY-SA 4.0"}
+            blank = lambda *args: Image.new("RGB", (map_image.WIDTH, args[-1]))
+            for with_photo in (True, False):
+                for route in (ROUTE, None):
+                    for minutes in (42, None):
+                        drawn, original = [], ImageDraw.ImageDraw.text
+
+                        def record(draw, xy, text, *args, **kwargs):
+                            drawn.append((text, draw.textbbox(xy, text, font=kwargs["font"])))
+                            return original(draw, xy, text, *args, **kwargs)
+
+                        aircraft = plane(_photo=credit if with_photo else None, _route=route, _duration_min=minutes)
+                        with self.subTest(photo=with_photo, route=bool(route), minutes=minutes), \
+                                mock.patch.object(map_image, "_map_layer", blank), \
+                                mock.patch.object(ImageDraw.ImageDraw, "text", record):
+                            map_image.render_map(aircraft, "7700", NOW, Path(tmp) / "card.png", Path(tmp))
+                            boxes = dict(drawn)
+                            self.assertIn(map_image.DISCLAIMER, boxes)
+                            self.assertEqual(any("FCO to ATH" in t for t in boxes), bool(route))
+                            for text, (left, _top, right, bottom) in drawn:
+                                self.assertTrue(0 <= left and right <= map_image.WIDTH, text)
+                                limit = map_image.HEIGHT if text == map_image.DISCLAIMER else map_image.DISCLAIMER_TOP
+                                self.assertLessEqual(bottom, limit, text)
+
+
+class Reel(unittest.TestCase):
+    def frame(self, event, second):
+        blank = lambda _l, _t, _z, width, height, *_: Image.new("RGB", (width, height))
+        with mock.patch.object(reel, "street_map", blank):
+            scene = reel.Scene(plane(), event, Path("unused"), None)
+            return scene, scene.frame(second)
+
+    def test_aircraft_ends_on_the_last_received_position(self):
+        _aircraft, event = reel.demo_flight()
+        scene, image = self.frame(event, 9.9)
+        self.assertEqual(image.size, (1080, 1920))
+        self.assertEqual(scene.position(event["path_times"][-1])[1:], scene.points[-1])
+
+    def test_event_without_path_stays_still(self):
+        event = {"code": "7600", "start": 0, "end": 60, "lat": 41.2, "lon": 14.1}
+        scene, _image = self.frame(event, 5)
+        self.assertEqual(len(scene.points), 1)
+        self.assertEqual(scene.position(0), scene.position(60))
+
+
+class OperatorAndModel(unittest.TestCase):
+    def test_model_falls_back_to_the_description(self):
+        self.assertEqual(model_name("B738", "BOEING 737-800"), "Boeing 737-800")
+        self.assertEqual(model_name("XX99", "BEECH 90 King Air"), "Beech 90 King Air")
+        self.assertIsNone(model_name(None, None))
+
+    def test_operator_only_for_airline_callsigns(self):
+        class Session:
+            calls = 0
+
+            def get(self, *_args, **_kwargs):
+                Session.calls += 1
+                reply = requests.Response()
+                reply.status_code, reply._content = 200, b'{"response":[{"name":"Ryanair UK"}]}'
+                return reply
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "airlines.json"
+            for private in ("N10944", "GABCD", "", None):
+                self.assertIsNone(airline_name(private, cache, Session()))
+            self.assertEqual(Session.calls, 0)
+            self.assertEqual(airline_name("RUK31TD ", cache, Session()), "Ryanair UK")
+            self.assertEqual(airline_name("RUK5", cache, Session()), "Ryanair UK")
+            self.assertEqual(Session.calls, 1)
+
+
+class Narration(unittest.TestCase):
+    def test_a_stuck_voice_command_is_retried_then_reported(self):
+        stuck = subprocess.TimeoutExpired("say", 20)
+        with mock.patch.object(voice.subprocess, "run", side_effect=[stuck, None]) as run:
+            voice._speak(["say"])
+            self.assertEqual(run.call_count, 2)
+        with mock.patch.object(voice.subprocess, "run", side_effect=stuck), \
+                self.assertRaises(subprocess.TimeoutExpired):
+            voice._speak(["say"])
+
+    def test_script_states_the_facts_and_never_speaks_as_the_crew(self):
+        aircraft = plane(flight="RUK31TD", _airline="Ryanair UK", _model_name="Boeing 737-800", _duration_min=1)
+        text = voice.script(aircraft, {"code": "7700"})
+        self.assertIn("Romeo Uniform Kilo three one Tango Delta. Ryanair UK. Boeing seven three seven eight hundred.", text)
+        self.assertIn("Squawk seven seven zero zero", text)
+        self.assertIn("active for 1 minute.", text)
+        self.assertIn("Incident not confirmed", text)
+        self.assertNotRegex(text.lower(), r"mayday|pan pan|\bwe\b|\bour\b")
+
+
+class Episodes(unittest.TestCase):
+    def trace(self, seconds, code="7700", altitude=30000):
+        return {"icao": "4BF26B", "timestamp": 0, "trace": [
+            [t, 41 + t / 1e4, 14, altitude, 400 if altitude != "ground" else 0, 90, 0, 0, {"squawk": code}]
+            for t in range(0, seconds + 1, 10)]}
+
+    def test_short_and_ground_episodes_are_dropped(self):
+        self.assertEqual(len(history.episodes(self.trace(120), 60)), 1)
+        self.assertEqual(history.episodes(self.trace(30), 60), [])
+        event = history.episodes(self.trace(5000), 60)[0]
+        self.assertEqual(len(event["path"]), len(event["path_times"]))
+        self.assertEqual(history.episodes(self.trace(120, altitude="ground"), 60), [])
+        self.assertEqual(history.episodes(self.trace(120, code="1000"), 60), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -21,10 +21,14 @@ A short-lived token from Graph API Explorer expires quickly. To obtain a longer-
 python squawk.py                 # preview current alerts
 python squawk.py --map-preview   # preview and save current map images
 python squawk.py --publish-facebook  # publish new alerts on Facebook
+python squawk.py --publish-instagram # publish new alerts on Instagram
 python squawk.py --publish       # publish new alerts on X (when available)
+python -m unittest discover tests    # offline tests, nothing is published
 ```
 
-`data/sent.sqlite3` records successful posts by aircraft, code, and platform to prevent reposting on each check. It is a delivery log, not an aircraft history. If an aircraft later reuses the same code, remove its row to permit a new alert.
+Before posting, the program waits 60 seconds and checks again: a code that has gone is not published. Fixed transmitters and aircraft on the ground are ignored. 7500 alerts are only listed for review; add `--allow-7500` to post them.
+
+`data/sent.sqlite3` records successful posts by aircraft, code, and platform to prevent reposting on each check. It is a delivery log, not an aircraft history. An alert is not repeated while the code stays active; the same aircraft and code can be posted again after 12 hours without it.
 
 ## Ten-minute macOS job
 
@@ -51,8 +55,26 @@ left the ground. Results are saved in `data/history/<date>.json`, so publishing 
 ```sh
 python history.py                 # scan yesterday (UTC) and list its events
 python history.py --map-preview   # also render the cards (data/maps/history/)
+python history.py --reel-preview  # also render 10-second vertical videos (data/reels/, needs ffmpeg)
 python history.py --publish-facebook --publish-instagram   # post up to 10, longest first
 ```
+
+To publish reels instead of cards, add `--as-reels`; add `--dry-run` first to see the videos and
+captions without publishing anything:
+
+```sh
+python squawk.py --check-meta    # read-only check of the Facebook and Instagram credentials
+python history.py --publish-instagram --publish-facebook --as-reels --dry-run
+python history.py --publish-instagram --publish-facebook --as-reels   # one event per run
+python history.py --publish-instagram --as-reels --only RUK31TD       # a flight you choose
+```
+
+Aircraft that never moved are skipped. A reel and the live card of the same event count as separate posts. Reels carry a synthetic
+narration (`--silent` turns it off), labelled on screen and in the caption and declared to
+Instagram as AI-generated. The default voice is a macOS system voice (`REEL_VOICE` picks another):
+check that its licence allows public use before publishing. The aircraft moves only along
+received positions, and the path turns to the alert colour while the code was on. Try the look
+with `python reel.py --demo data/reels/demo.mp4`, a made-up flight labelled DEMO.
 
 Events already posted live within 12 hours are skipped. Cards from the archive show the flight path
 around the emergency and how long the code was held. The archive for a day is usually uploaded the

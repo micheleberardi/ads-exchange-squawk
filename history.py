@@ -12,10 +12,12 @@ Usage:
     python history.py --date 2026-12-20     # a specific day
     python history.py --publish-facebook --publish-instagram
     python history.py --map-preview         # also render the cards to data/maps/history/
+    python history.py --reel-preview        # also render short vertical videos (needs ffmpeg)
 """
 from __future__ import annotations
 
 import argparse
+from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 import gzip
 import json
@@ -29,14 +31,16 @@ import time
 import requests
 
 import squawk
+import voice
 
 USER_AGENT = "SquawkRadar/0.3 (https://github.com/micheleberardi/ads-exchange-squawk)"
 CODES = set(squawk.CODES)
-GROUND_TYPES = {"TWR", "GND", "GRND", "SERV", "EMER"}  # fixed transmitters and vehicles
+GROUND_TYPES = squawk.GROUND_TYPES
 SQUAWK_RE = re.compile(rb'"squawk"\s*:\s*"(7500|7600|7700)"')
 EPISODE_GAP = 30 * 60      # seconds without the code that end an episode
 PATH_MARGIN = 45 * 60      # flight path kept before and after the episode
 MAX_PATH_POINTS = 400
+MIN_REEL_KM = 10           # a reel needs a flight to show; parked aircraft get no video
 
 
 # ---------------------------------------------------------------- download
@@ -145,11 +149,12 @@ def episodes(trace_file: dict, min_seconds: int) -> list[dict]:
         if ep["ground_only"] or ep["end"] - ep["start"] < min_seconds:
             continue
         first = ep["first"]
-        path = [(p[1], p[2]) for p in points
+        path = [(p[1], p[2], base + float(p[0])) for p in points
                 if isinstance(p, list) and len(p) > 2
                 and ep["start"] - PATH_MARGIN <= base + float(p[0]) <= ep["end"] + PATH_MARGIN
                 and isinstance(p[1], (int, float)) and isinstance(p[2], (int, float))]
         step = max(1, len(path) // MAX_PATH_POINTS)
+        path = path[::step] + ([path[-1]] if path and len(path) % step else [])
         result.append({
             "hex": str(trace_file.get("icao", "")).lower(),
             "r": trace_file.get("r"), "t": trace_file.get("t"), "desc": trace_file.get("desc"),
@@ -157,7 +162,8 @@ def episodes(trace_file: dict, min_seconds: int) -> list[dict]:
             "start": ep["start"], "end": ep["end"],
             "lat": first[1], "lon": first[2],
             "alt_baro": first[3], "gs": first[4], "track": first[5],
-            "path": path[::step] + ([path[-1]] if path and len(path) % step else []),
+            "path": [(lat, lon) for lat, lon, _ in path],
+            "path_times": [round(t) for _, _, t in path],  # the reel uses them to show when the code was on
         })
     return result
 
@@ -210,7 +216,7 @@ def already_sent(db: sqlite3.Connection, event: dict, platform: str) -> bool:
 
 
 def as_aircraft(event: dict, data_dir: Path, session: requests.Session) -> dict:
-    from flight_route import flight_route
+    from flight_route import airline_name, flight_route
     from geo_place import place_name
     from photo_commons import model_name, model_photo
     aircraft = {k: event.get(k) for k in ("hex", "r", "t", "flight", "lat", "lon", "alt_baro", "gs", "track")}
@@ -218,7 +224,8 @@ def as_aircraft(event: dict, data_dir: Path, session: requests.Session) -> dict:
     aircraft["_place"] = place_name(event["lat"], event["lon"], data_dir / "geocode-cache.json", session)
     aircraft["_route"] = flight_route(event.get("flight"), event["lat"], event["lon"],
                                       data_dir / "route-cache.json", session)
-    aircraft["_model_name"] = model_name(event.get("t"))
+    aircraft["_airline"] = airline_name(event.get("flight"), data_dir / "airline-cache.json", session)
+    aircraft["_model_name"] = model_name(event.get("t"), event.get("desc"))
     try:
         aircraft["_photo"] = model_photo(event.get("t"), data_dir / "photo-cache", session)
     except (requests.RequestException, ValueError):
@@ -235,12 +242,39 @@ def render(aircraft: dict, event: dict, data_dir: Path, session: requests.Sessio
                       trace=[tuple(p) for p in event.get("path") or []])
 
 
+def km_flown(event: dict) -> float:
+    from flight_route import _km
+    path = event.get("path") or []
+    return sum(_km(*a, *b) for a, b in zip(path, path[1:]))
+
+
+def reel_path(event: dict, data_dir: Path) -> Path:
+    when = datetime.fromtimestamp(event["start"], timezone.utc)
+    return data_dir / "reels" / f"{when:%Y%m%d-%H%M}-{event['hex']}-{event['code']}.mp4"
+
+
+def reel_caption(aircraft: dict, event: dict, narrated: bool) -> str:
+    """The usual caption, without the photo credit: reels show no photo."""
+    when = datetime.fromtimestamp(event["start"], timezone.utc)
+    text = squawk.facebook_message({**aircraft, "_photo": None}, event["code"], when)
+    if narrated:
+        text = text.replace(squawk.DISCLAIMER, f"{squawk.DISCLAIMER}\n{voice.LABEL}.")
+    return text
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--date", help="UTC day to process, YYYY-MM-DD (default: yesterday)")
     parser.add_argument("--publish-facebook", action="store_true")
     parser.add_argument("--publish-instagram", action="store_true")
     parser.add_argument("--map-preview", action="store_true", help="render cards without publishing")
+    parser.add_argument("--reel-preview", action="store_true", help="render vertical videos without publishing")
+    parser.add_argument("--as-reels", action="store_true",
+                        help="with --publish-...: publish vertical videos instead of cards")
+    parser.add_argument("--silent", action="store_true", help="reels without narration")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="with --publish-...: prepare the posts and show them, publish nothing")
+    parser.add_argument("--only", metavar="FLIGHT", help="only this callsign, registration or ICAO hex")
     parser.add_argument("--max-posts", type=int, default=10, help="most events to publish per day")
     parser.add_argument("--per-run", type=int, default=1,
                         help="most events to publish per run (cron hourly spreads them through the day)")
@@ -253,6 +287,7 @@ def main() -> int:
 
     day = date.fromisoformat(args.date) if args.date else (datetime.now(timezone.utc) - timedelta(days=1)).date()
     data_dir = args.database.parent
+    narrated = not args.silent and voice.available()
     saved = data_dir / "history" / f"{day.isoformat()}.json"
     session = requests.Session()
 
@@ -273,8 +308,19 @@ def main() -> int:
             print(f"Missing {platform} credentials", file=sys.stderr)
             return 2
 
+    # A reel is a post of its own: the live card of the same event does not block it.
+    keys = {p: f"{p}-reel" if args.as_reels else p for p in platforms}
+
     # Longest episodes first: they are the least likely to be a mis-set transponder.
     ranked = sorted(events, key=lambda e: e["end"] - e["start"], reverse=True)
+    if args.only:
+        wanted = args.only.strip().upper()
+        ranked = [e for e in ranked if wanted in {str(e.get(k) or "").strip().upper() for k in ("flight", "r", "hex")}]
+        if not ranked:
+            print(f"{args.only} is not among the events of {day}", file=sys.stderr)
+            return 2
+    if args.as_reels:
+        ranked = [e for e in ranked if km_flown(e) >= MIN_REEL_KM]
     print(f"{day}: {len(events)} emergency squawk events")
     for e in events:
         when = datetime.fromtimestamp(e["start"], timezone.utc)
@@ -283,22 +329,23 @@ def main() -> int:
               f"{e['lat']:.2f},{e['lon']:.2f}")
 
     if not platforms:
-        if args.map_preview:
+        if args.map_preview or args.reel_preview:
             for e in ranked[:args.max_posts]:
                 aircraft = as_aircraft(e, data_dir, session)
-                print(f"Image: {render(aircraft, e, data_dir, session)}")
+                if args.map_preview:
+                    print(f"Image: {render(aircraft, e, data_dir, session)}")
+                if args.reel_preview:
+                    from reel import render_reel
+                    print(f"Reel: {render_reel(aircraft, e, reel_path(e, data_dir), data_dir / 'tile-cache', session, narrated)}")
         return 0
 
-    data_dir.mkdir(parents=True, exist_ok=True)
     failed = False
-    with sqlite3.connect(args.database) as db:
-        db.execute("CREATE TABLE IF NOT EXISTS sent (icao TEXT, code TEXT, platform TEXT, sent_at TEXT, "
-                   "PRIMARY KEY (icao, code, platform))")
+    with closing(squawk.open_log(args.database)) as db:
         # Count this day's events already out, so hourly runs never go past --max-posts in total.
-        posted = sum(1 for e in ranked if any(already_sent(db, e, p) for p in platforms))
+        posted = sum(1 for e in ranked if any(already_sent(db, e, keys[p]) for p in platforms))
         this_run = 0
         for e in ranked:
-            todo = [p for p in platforms if not already_sent(db, e, p)]
+            todo = [p for p in platforms if not already_sent(db, e, keys[p])]
             if not todo:
                 continue
             if e["code"] == "7500" and not args.allow_7500:
@@ -311,25 +358,38 @@ def main() -> int:
             aircraft = as_aircraft(e, data_dir, session)
             when = datetime.fromtimestamp(e["start"], timezone.utc)
             try:
-                image = render(aircraft, e, data_dir, session)
-            except (ValueError, requests.RequestException) as exc:
-                print(f"Image failed for {e['hex']}: {exc}", file=sys.stderr)
+                if args.as_reels:
+                    from reel import render_reel
+                    media = render_reel(aircraft, e, reel_path(e, data_dir), data_dir / "tile-cache", session, narrated)
+                    message = reel_caption(aircraft, e, narrated)
+                else:
+                    media = render(aircraft, e, data_dir, session)
+                    message = squawk.facebook_message(aircraft, e["code"], when)
+            except Exception as exc:  # keep going with the other events
+                print(f"Rendering failed for {e['hex']}: {exc}", file=sys.stderr)
                 failed = True
                 continue
-            message = squawk.facebook_message(aircraft, e["code"], when)
+            if args.dry_run:
+                print(f"\nDRY RUN, not published. {media} -> {', '.join(keys[p] for p in todo)}\n{message}\n")
+                posted += 1
+                continue
             for platform in todo:
                 try:
-                    if platform == "facebook":
-                        result = squawk.publish_facebook(message, image, session)
+                    if args.as_reels and platform == "facebook":
+                        result = squawk.publish_facebook_reel(message, media, session)
+                    elif args.as_reels:
+                        result = squawk.publish_instagram_reel(message, media, session, synthetic=narrated)
+                    elif platform == "facebook":
+                        result = squawk.publish_facebook(message, media, session)
                     else:
-                        result = squawk.publish_instagram(message, image, session)
-                    print(f"Published {e['hex']} {e['code']} to {platform}: {result}")
+                        result = squawk.publish_instagram(message, media, session)
+                    print(f"Published {e['hex']} {e['code']} to {keys[platform]}: {result}")
                     db.execute("INSERT OR REPLACE INTO sent VALUES (?, ?, ?, ?)",
-                               (e["hex"], e["code"], platform, when.isoformat()))
+                               (e["hex"], e["code"], keys[platform], when.isoformat()))
                     db.commit()
                 except Exception as exc:  # keep going with the other events
                     failed = True
-                    print(f"Publishing {e['hex']} to {platform} failed: {exc}", file=sys.stderr)
+                    print(f"Publishing {e['hex']} to {platform} failed: {squawk.redact(exc)}", file=sys.stderr)
             posted += 1
     return 1 if failed else 0
 

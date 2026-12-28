@@ -24,6 +24,10 @@ CODES = {
     "7700": ("general emergency", "emergenza generale"),
 }
 API_BASE = "https://api.adsb.lol"
+DISCLAIMER = "Transponder signal only. It does not confirm an incident."
+GROUND_TYPES = {"TWR", "GND", "GRND", "SERV", "EMER"}  # fixed transmitters and vehicles
+CONFIRM_SECONDS = 60          # a code must still be there after this long to be published
+REPEAT_SECONDS = 12 * 3600    # same aircraft and code: a new alert only after this long without it
 
 
 class RateLimited(Exception):
@@ -144,7 +148,8 @@ def facebook_message(aircraft: dict, code: str, now: datetime) -> str:
     position = (f"{latitude:.3f}, {longitude:.3f}"
                 if isinstance(latitude, (int, float)) and isinstance(longitude, (int, float)) else None)
     place = (aircraft.get("_place") or {}).get("en")
-    lines = [f"✈️ SQUAWK {code} · {meaning.upper()}", f"{flight} · {now:%d %b %Y, %H:%M} UTC", ""]
+    lines = [f"✈️ SQUAWK {code} · {meaning.upper()}", f"{flight} · {now:%d %b %Y, %H:%M} UTC",
+             DISCLAIMER, ""]
     route = aircraft.get("_route") or {}
     origin, destination = route.get("origin") or {}, route.get("destination") or {}
     airline = route.get("airline") or aircraft.get("_airline")
@@ -189,6 +194,23 @@ def publish_x(message: str, image: Path) -> None:
 
 # One Graph API version for every Meta call; override with GRAPH_API_VERSION in .env.
 GRAPH = f"https://graph.facebook.com/{os.getenv('GRAPH_API_VERSION', 'v27.0')}"
+
+
+def redact(error: object) -> str:
+    """Error text without credentials: network errors can quote the full request URL."""
+    text = str(error)
+    for name, value in os.environ.items():
+        if value and len(value) >= 8 and name.endswith(("_TOKEN", "_SECRET", "_KEY")):
+            text = text.replace(value, "[hidden]").replace(quote(value, safe=""), "[hidden]")
+    return text
+
+
+def meta_get(session: requests.Session, path: str, fields: str, token: str) -> dict:
+    """Graph API read with the token in a header, so it never becomes part of a URL."""
+    response = session.get(f"{GRAPH}/{path}", params={"fields": fields},
+                           headers={"Authorization": f"Bearer {token}"}, timeout=20)
+    meta_check(response)
+    return response.json()
 
 
 def meta_check(response: requests.Response) -> None:
@@ -249,18 +271,18 @@ def publish_instagram(message: str, image: Path, session: requests.Session) -> s
                                 files={"source": (jpeg.name, photo, "image/jpeg")}, timeout=45)
     meta_check(response)
     photo_id = response.json()["id"]
-    response = session.get(f"{graph}/{photo_id}", params={"fields": "images", "access_token": token}, timeout=20)
-    meta_check(response)
-    image_url = response.json()["images"][0]["source"]
+    image_url = meta_get(session, photo_id, "images", token)["images"][0]["source"]
     response = session.post(f"{graph}/{ig_id}/media",
                             data={"image_url": image_url, "caption": message[:2200], "access_token": token},
                             timeout=45)
     meta_check(response)
-    container = response.json()["id"]
-    for _ in range(12):  # wait up to about a minute for Instagram to process the image
-        response = session.get(f"{graph}/{container}", params={"fields": "status_code", "access_token": token}, timeout=20)
-        meta_check(response)
-        status = response.json().get("status_code")
+    return _instagram_publish(response.json()["id"], token, session)
+
+
+def _instagram_publish(container: str, token: str, session: requests.Session, checks: int = 12) -> str:
+    """Wait until Instagram has processed the container (5 seconds per check), then publish it."""
+    for _ in range(checks):
+        status = meta_get(session, container, "status_code", token).get("status_code")
         if status == "FINISHED":
             break
         if status in ("ERROR", "EXPIRED"):
@@ -268,13 +290,108 @@ def publish_instagram(message: str, image: Path, session: requests.Session) -> s
         time.sleep(5)
     else:
         raise ValueError(f"Instagram container {container} not ready")
-    response = session.post(f"{graph}/{ig_id}/media_publish",
-                            data={"creation_id": container, "access_token": token}, timeout=45)
+    try:
+        response = session.post(f"{GRAPH}/{os.environ['INSTAGRAM_USER_ID']}/media_publish",
+                                data={"creation_id": container, "access_token": token}, timeout=45)
+    except requests.RequestException:
+        # The answer got lost, but the post may be out: ask before anyone retries and duplicates it.
+        if meta_get(session, container, "status_code", token).get("status_code") == "PUBLISHED":
+            return f"container {container}"
+        raise
     meta_check(response)
     media_id = response.json().get("id")
     if not media_id:
         raise ValueError("Instagram did not return a media ID")
     return media_id
+
+
+RUPLOAD = "https://rupload.facebook.com"
+COVER_MS = 4000  # reel frame used as the cover: by then all the text is on screen
+
+
+def _upload_video(path: str, video: Path, token: str, session: requests.Session) -> None:
+    """Send a local video straight to Meta; no public URL is needed."""
+    with video.open("rb") as data:
+        response = session.post(f"{RUPLOAD}/{path}", data=data, timeout=300, headers={
+            "Authorization": f"OAuth {token}", "offset": "0", "file_size": str(video.stat().st_size),
+            "Content-Type": "application/octet-stream"})
+    meta_check(response)
+    if not response.json().get("success"):
+        raise ValueError(f"Meta refused the video: {response.text[:300]}")
+
+
+def publish_instagram_reel(message: str, video: Path, session: requests.Session, synthetic: bool = True) -> str:
+    """Upload and publish a reel; `synthetic` declares the computer-made narration to Instagram."""
+    token = os.environ["FACEBOOK_PAGE_ACCESS_TOKEN"]
+    data = {"media_type": "REELS", "upload_type": "resumable", "caption": message[:2200],
+            "thumb_offset": COVER_MS, "access_token": token}
+    if synthetic:
+        data["is_ai_generated"] = "true"
+    response = session.post(f"{GRAPH}/{os.environ['INSTAGRAM_USER_ID']}/media", data=data, timeout=45)
+    meta_check(response)
+    container = response.json()["id"]
+    _upload_video(f"ig-api-upload/{GRAPH.rsplit('/', 1)[-1]}/{container}", video, token, session)
+    return _instagram_publish(container, token, session, checks=60)  # video processing can take minutes
+
+
+def publish_facebook_reel(message: str, video: Path, session: requests.Session) -> str:
+    token = os.environ["FACEBOOK_PAGE_ACCESS_TOKEN"]
+    url = f"{GRAPH}/{os.environ['FACEBOOK_PAGE_ID']}/video_reels"
+    response = session.post(url, data={"upload_phase": "start", "access_token": token}, timeout=45)
+    meta_check(response)
+    video_id = response.json()["video_id"]
+    _upload_video(f"video-upload/{GRAPH.rsplit('/', 1)[-1]}/{video_id}", video, token, session)
+
+    def status() -> dict:
+        return meta_get(session, video_id, "status", token).get("status") or {}
+
+    try:
+        response = session.post(url, data={"upload_phase": "finish", "video_id": video_id, "video_state": "PUBLISHED",
+                                           "description": message, "access_token": token}, timeout=45)
+    except requests.RequestException:
+        if (status().get("publishing_phase") or {}).get("status", "not_started") == "not_started":
+            raise
+    else:
+        meta_check(response)
+        if not response.json().get("success"):
+            raise ValueError(f"Facebook did not accept the reel: {response.text[:300]}")
+    # Accepted: Facebook processes it on its own. Look a few times for an error, which means no reel.
+    for _ in range(12):
+        try:
+            now = status()
+        except (requests.RequestException, ValueError):
+            break  # accepted already; a failed look must not cause a second post
+        for phase in ("processing_phase", "publishing_phase"):
+            error = (now.get(phase) or {}).get("error")
+            if error:
+                raise ValueError(f"Facebook could not publish reel {video_id}: {error}")
+        if now.get("video_status") == "ready":
+            break
+        time.sleep(5)
+    return video_id
+
+
+def check_meta(session: requests.Session) -> int:
+    """Read-only look at the configured Page and Instagram account; publishes nothing."""
+    token = os.getenv("FACEBOOK_PAGE_ACCESS_TOKEN", "")
+    failed = False
+    for label, platform, path, fields in (
+            ("Facebook Page", "facebook", os.getenv("FACEBOOK_PAGE_ID"), "name"),
+            ("Instagram account", "instagram", os.getenv("INSTAGRAM_USER_ID"), "username"),
+            ("Instagram posts in the last 24 hours", "instagram",
+             f"{os.getenv('INSTAGRAM_USER_ID')}/content_publishing_limit", "quota_usage")):
+        if not configured(platform):
+            print(f"{label}: missing credentials", file=sys.stderr)
+            failed = True
+            continue
+        try:
+            answer = meta_get(session, path, fields, token)
+            answer = (answer.get("data") or [answer])[0]
+            print(f"{label}: {answer.get(fields)}")
+        except (requests.RequestException, ValueError) as exc:
+            print(f"{label}: {redact(exc)}", file=sys.stderr)
+            failed = True
+    return 1 if failed else 0
 
 
 def configured(platform: str) -> bool:
@@ -290,7 +407,7 @@ def render_image(aircraft: dict, code: str, now: datetime, database: Path, sessi
     icao = str(aircraft["hex"]).lower()
     from map_image import render_map
     from photo_commons import model_name, model_photo
-    aircraft['_model_name'] = model_name(aircraft.get('t'))
+    aircraft['_model_name'] = model_name(aircraft.get('t'), aircraft.get('desc'))
     try:
         aircraft['_photo'] = model_photo(aircraft.get('t'), database.parent / 'photo-cache', session)
     except (requests.RequestException, ValueError):
@@ -306,7 +423,61 @@ def render_image(aircraft: dict, code: str, now: datetime, database: Path, sessi
         return capture_globe(icao, code, database.parent / "maps" / f"{icao}-{code}-globe.png")
 
 
-def run(platforms: list[str], database: Path, map_preview: bool = False) -> int:
+def airborne(aircraft: dict) -> bool:
+    """False for fixed transmitters, vehicles and aircraft standing or taxiing on the ground."""
+    if str(aircraft.get("t") or "").strip().upper() in GROUND_TYPES:
+        return False
+    gs = aircraft.get("gs")
+    return aircraft.get("alt_baro") != "ground" or (isinstance(gs, (int, float)) and gs > 30)
+
+
+def observe(session: requests.Session, codes) -> dict[tuple[str, str], dict]:
+    """Airborne aircraft transmitting one of `codes` right now, by (ICAO hex, code)."""
+    found = {}
+    for code in codes:
+        for aircraft in fetch_aircraft(session, code):
+            icao = str(aircraft.get("hex") or "").strip().lower()
+            if icao and str(aircraft.get("squawk") or "").zfill(4) == code and airborne(aircraft):
+                found[(icao, code)] = aircraft
+    return found
+
+
+def open_log(database: Path) -> sqlite3.Connection:
+    database.parent.mkdir(parents=True, exist_ok=True)
+    db = sqlite3.connect(database)
+    db.execute("CREATE TABLE IF NOT EXISTS sent (icao TEXT, code TEXT, platform TEXT, sent_at TEXT, "
+               "PRIMARY KEY (icao, code, platform))")
+    # When a posted alert was last still active, so one long emergency is posted only once.
+    db.execute("CREATE TABLE IF NOT EXISTS seen (icao TEXT, code TEXT, platform TEXT, last_seen TEXT, "
+               "PRIMARY KEY (icao, code, platform))")
+    return db
+
+
+def recently_sent(db: sqlite3.Connection, icao: str, code: str, platform: str, now: datetime) -> bool:
+    """True if this alert is already out and the code has not been away for REPEAT_SECONDS."""
+    rows = db.execute("SELECT sent_at FROM sent WHERE icao=? AND code=? AND platform=? UNION ALL "
+                      "SELECT last_seen FROM seen WHERE icao=? AND code=? AND platform=?",
+                      (icao, code, platform) * 2).fetchall()
+    return any((now - datetime.fromisoformat(when)).total_seconds() < REPEAT_SECONDS for (when,) in rows)
+
+
+def mark_seen(db: sqlite3.Connection, icao: str, code: str, platform: str, now: datetime) -> None:
+    """Only for alerts already posted: marking an unposted one would suppress it."""
+    db.execute("INSERT OR REPLACE INTO seen VALUES (?, ?, ?, ?)", (icao, code, platform, now.isoformat()))
+    db.commit()
+
+
+def add_details(aircraft: dict, database: Path, session: requests.Session) -> None:
+    from geo_place import place_name
+    from flight_route import airline_name, flight_route
+    aircraft["_airline"] = airline_name(aircraft.get("flight"), database.parent / "airline-cache.json", session)
+    aircraft["_place"] = place_name(aircraft.get("lat"), aircraft.get("lon"),
+                                    database.parent / "geocode-cache.json", session)
+    aircraft["_route"] = flight_route(aircraft.get("flight"), aircraft.get("lat"), aircraft.get("lon"),
+                                      database.parent / "route-cache.json", session)
+
+
+def run(platforms: list[str], database: Path, map_preview: bool = False, allow_7500: bool = False) -> int:
     for platform in platforms:
         if not configured(platform):
             print(f"Missing {platform} credentials", file=sys.stderr)
@@ -318,27 +489,17 @@ def run(platforms: list[str], database: Path, map_preview: bool = False) -> int:
         minutes = round((min(_blocked.values()) - time.time()) / 60)
         print(f"adsb.lol rate limited on IPv4 and IPv6; skipping check for about {minutes} more min")
         return 0
-    candidates: dict[tuple[str, str], dict] = {}
     try:
-        for code in CODES:
-            for aircraft in fetch_aircraft(session, code):
-                icao = str(aircraft.get("hex") or "").strip().lower()
-                if icao and str(aircraft.get("squawk") or "").zfill(4) == code:
-                    candidates[(icao, code)] = aircraft
+        candidates = observe(session, CODES)
     except RateLimited as exc:
         print(f"{exc}; pausing checks until then", file=sys.stderr)
         return 1
     except (requests.RequestException, ValueError) as exc:
         print(f"adsb.lol fetch failed: {exc}", file=sys.stderr)
         return 1
-    from geo_place import place_name
-    from flight_route import flight_route
-    for aircraft in candidates.values():
-        aircraft["_place"] = place_name(aircraft.get("lat"), aircraft.get("lon"),
-                                        database.parent / "geocode-cache.json", session)
-        aircraft["_route"] = flight_route(aircraft.get("flight"), aircraft.get("lat"), aircraft.get("lon"),
-                                          database.parent / "route-cache.json", session)
     if not platforms:
+        for aircraft in candidates.values():
+            add_details(aircraft, database, session)
         print(f"Preview: {len(candidates)} aircraft; Facebook configured: {configured('facebook')}; "
               f"Instagram configured: {configured('instagram')}; X configured: {configured('x')}")
         for (icao, code), aircraft in candidates.items():
@@ -349,14 +510,36 @@ def run(platforms: list[str], database: Path, map_preview: bool = False) -> int:
                 except (ValueError, requests.RequestException) as exc:
                     print(f"Image unavailable for {icao}: {exc}", file=sys.stderr)
         return 0
-    database.parent.mkdir(parents=True, exist_ok=True)
     failed = False
-    with sqlite3.connect(database) as db:
-        db.execute("CREATE TABLE IF NOT EXISTS sent (icao TEXT, code TEXT, platform TEXT, sent_at TEXT, PRIMARY KEY (icao, code, platform))")
+    db = open_log(database)
+    try:
+        todo: dict[tuple[str, str], list[str]] = {}
         for (icao, code), aircraft in candidates.items():
             for platform in platforms:
-                if db.execute("SELECT 1 FROM sent WHERE icao=? AND code=? AND platform=?", (icao, code, platform)).fetchone():
-                    continue
+                if recently_sent(db, icao, code, platform, now):
+                    mark_seen(db, icao, code, platform, now)
+                elif code == "7500" and not allow_7500:
+                    print(f"Held for review (7500 is not published automatically): {icao} "
+                          f"{aircraft_identity(aircraft)} on {platform} - rerun with --allow-7500 to post it")
+                else:
+                    todo.setdefault((icao, code), []).append(platform)
+        if not todo:
+            return 0
+        # A code dialled in by mistake is usually gone within a minute: look again before posting.
+        time.sleep(CONFIRM_SECONDS)
+        now = datetime.now(timezone.utc)
+        try:
+            confirmed = observe(session, sorted({code for _, code in todo}))
+        except (RateLimited, requests.RequestException, ValueError) as exc:
+            print(f"Could not confirm the alerts, nothing published: {exc}", file=sys.stderr)
+            return 1
+        for (icao, code), pending in todo.items():
+            aircraft = confirmed.get((icao, code))
+            if aircraft is None:
+                print(f"Not published: {icao} stopped transmitting {code} within {CONFIRM_SECONDS}s")
+                continue
+            add_details(aircraft, database, session)
+            for platform in pending:
                 try:
                     image = render_image(aircraft, code, now, database, session)
                     if platform == "facebook":
@@ -368,11 +551,14 @@ def run(platforms: list[str], database: Path, map_preview: bool = False) -> int:
                     else:
                         publish_x(x_message(aircraft, code, now), image)
                         print(f"Published {icao} squawk {code} to X")
-                    db.execute("INSERT INTO sent VALUES (?, ?, ?, ?)", (icao, code, platform, now.isoformat()))
-                    db.commit()
+                    db.execute("INSERT OR REPLACE INTO sent VALUES (?, ?, ?, ?)",
+                               (icao, code, platform, now.isoformat()))
+                    mark_seen(db, icao, code, platform, now)
                 except Exception as exc:
                     failed = True
-                    print(f"Publishing {icao} to {platform} failed: {exc}", file=sys.stderr)
+                    print(f"Publishing {icao} to {platform} failed: {redact(exc)}", file=sys.stderr)
+    finally:
+        db.close()
     return 1 if failed else 0
 
 
@@ -382,11 +568,17 @@ def main() -> int:
     parser.add_argument("--publish-facebook", action="store_true", help="Publish to the Facebook Page")
     parser.add_argument("--publish-instagram", action="store_true", help="Publish to the linked Instagram account")
     parser.add_argument("--map-preview", action="store_true", help="Save images for current alerts")
+    parser.add_argument("--allow-7500", action="store_true",
+                        help="also publish 7500 (hijack) alerts; by default they are only listed for review")
+    parser.add_argument("--check-meta", action="store_true",
+                        help="Check the Facebook and Instagram credentials (read-only) and exit")
     parser.add_argument("--database", type=Path, default=Path("data/sent.sqlite3"))
     args = parser.parse_args()
+    if args.check_meta:
+        return check_meta(requests.Session())
     platforms = ((["x"] if args.publish else []) + (["facebook"] if args.publish_facebook else [])
                  + (["instagram"] if args.publish_instagram else []))
-    return run(platforms, args.database, args.map_preview)
+    return run(platforms, args.database, args.map_preview, args.allow_7500)
 
 
 if __name__ == "__main__":

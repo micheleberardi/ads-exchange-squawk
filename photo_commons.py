@@ -63,14 +63,14 @@ MODELS = {
     'CL60': ('Bombardier Challenger 600', 'Bombardier Challenger', 'challenger'),
     'C56X': ('Cessna Citation Excel', 'Cessna Citation Excel', 'citation'), 'C68A': ('Cessna Citation Latitude', 'Citation Latitude', 'latitude'),
     'PC12': ('Pilatus PC-12', 'Pilatus PC-12', 'pc12'), 'B350': ('Beechcraft King Air 350', 'King Air 350', 'kingair'),
-    'BE20': ('Beechcraft King Air 200', 'King Air 200', 'kingair'), 'C208': ('Cessna 208 Caravan', 'Cessna 208 Caravan', 'caravan'),
+    'BE9L': ('Beechcraft King Air 90', 'King Air C90', 'kingair'), 'BE20': ('Beechcraft King Air 200', 'King Air 200', 'kingair'), 'C208': ('Cessna 208 Caravan', 'Cessna 208 Caravan', 'caravan'),
     'C172': ('Cessna 172', 'Cessna 172', '172'), 'C182': ('Cessna 182', 'Cessna 182', '182'),
     'PA28': ('Piper PA-28 Cherokee', 'Piper PA-28', 'pa28'), 'P28A': ('Piper PA-28 Cherokee', 'Piper PA-28', 'pa28'),
     'P28B': ('Piper PA-28 Cherokee', 'Piper PA-28', 'pa28'), 'P28R': ('Piper PA-28R Arrow', 'Piper PA-28R Arrow', 'pa28'),
     'C150': ('Cessna 150', 'Cessna 150', '150'), 'C152': ('Cessna 152', 'Cessna 152', '152'),
     'A210': ('Aquila A210', 'Aquila A210', 'a210'), 'AEST': ('Piper Aerostar', 'Piper Aerostar', 'aerostar'),
     'GLAS': ('Glasair', 'Glasair aircraft', 'glasair'), 'P46T': ('Piper PA-46 Meridian', 'Piper PA-46', 'pa46'),
-    'BE36': ('Beechcraft Bonanza', 'Beechcraft Bonanza', 'bonanza'), 'M20P': ('Mooney M20', 'Mooney M20', 'm20'), 'SR22': ('Cirrus SR22', 'Cirrus SR22', 'sr22'),
+    'BE36': ('Beechcraft Bonanza', 'Beechcraft Bonanza', 'bonanza'), 'M20P': ('Mooney M20', 'Mooney M20', 'm20'), 'SR20': ('Cirrus SR20', 'Cirrus SR20', 'sr20'), 'SR22': ('Cirrus SR22', 'Cirrus SR22', 'sr22'),
     'DA40': ('Diamond DA40', 'Diamond DA40', 'da40'), 'R44': ('Robinson R44', 'Robinson R44', 'r44'),
     'EC35': ('Airbus Helicopters H135', 'Eurocopter EC135', '135'), 'EC45': ('Airbus Helicopters H145', 'Eurocopter EC145', '145'),
     'A139': ('AgustaWestland AW139', 'AgustaWestland AW139', 'aw139'), 'S76': ('Sikorsky S-76', 'Sikorsky S-76', 's76'),
@@ -78,11 +78,12 @@ MODELS = {
 }
 
 
-def model_name(type_code: str | None) -> str | None:
-    if not type_code:
-        return None
-    entry = MODELS.get(type_code.strip().upper())
-    return entry[0] if entry else None
+def model_name(type_code: str | None, description: str | None = None) -> str | None:
+    """Display name; `description` (e.g. "BEECH 90 King Air") is used for types not in MODELS."""
+    entry = MODELS.get((type_code or '').strip().upper())
+    if entry:
+        return entry[0]
+    return re.sub(r'\b[A-Z]{4,}\b', lambda m: m.group().capitalize(), (description or '').strip()) or None
 
 
 def _plain(text: str) -> str:

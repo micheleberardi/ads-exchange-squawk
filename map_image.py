@@ -25,6 +25,8 @@ CODE_STYLE = {
     '7600': ('RADIO COMMUNICATION FAILURE', '#FFC233'),
     '7500': ('UNLAWFUL INTERFERENCE SIGNAL', '#FF7A1A'),
 }
+DISCLAIMER = 'Transponder signal only. It does not confirm an incident.'
+DISCLAIMER_TOP = HEIGHT - 52
 
 
 def font(name: str, size: int) -> ImageFont.FreeTypeFont:
@@ -64,6 +66,27 @@ def world_xy(lat: float, lon: float, zoom: int = ZOOM) -> tuple[float, float]:
     return (lon + 180) / 360 * scale, (1 - asinh(tan(radians(lat))) / pi) / 2 * scale
 
 
+def street_map(left: float, top: float, zoom: int, width: int, height: int,
+               session: requests.Session, cache: Path) -> Image.Image:
+    """OpenStreetMap tiles for a pixel area at `zoom`, cached for a week."""
+    layer = Image.new('RGB', (width, height), PANEL)
+    cache.mkdir(parents=True, exist_ok=True)
+    for tx in range(floor(left / TILE), floor((left + width - 1) / TILE) + 1):
+        for ty in range(floor(top / TILE), floor((top + height - 1) / TILE) + 1):
+            if not 0 <= ty < 2**zoom:
+                continue
+            wrapped_tx = tx % 2**zoom
+            tile = cache / f'{zoom}-{wrapped_tx}-{ty}.png'
+            if not tile.exists() or time.time() - tile.stat().st_mtime > 7 * 86400:
+                response = session.get(f'https://tile.openstreetmap.org/{zoom}/{wrapped_tx}/{ty}.png',
+                                       headers={'User-Agent': USER_AGENT}, timeout=20)
+                response.raise_for_status()
+                tile.write_bytes(response.content)
+            with Image.open(tile) as src:
+                layer.paste(src.convert('RGB'), (round(tx * TILE - left), round(ty * TILE - top)))
+    return layer
+
+
 def _map_layer(lat, lon, airports, trace, track, color, session, cache, map_height) -> Image.Image:
     MAP_HEIGHT = map_height
     # Zoom out until the airports and the flight path (if any) fit around the aircraft.
@@ -84,21 +107,7 @@ def _map_layer(lat, lon, airports, trace, track, color, session, cache, map_heig
         cx = (min(p[0] for p in pts) + max(p[0] for p in pts)) / 2
         cy = (min(p[1] for p in pts) + max(p[1] for p in pts)) / 2 + 30  # room for the place label
     left, top = cx - WIDTH / 2, cy - MAP_HEIGHT / 2
-    layer = Image.new('RGB', (WIDTH, MAP_HEIGHT), PANEL)
-    cache.mkdir(parents=True, exist_ok=True)
-    for tx in range(floor(left / TILE), floor((left + WIDTH - 1) / TILE) + 1):
-        for ty in range(floor(top / TILE), floor((top + MAP_HEIGHT - 1) / TILE) + 1):
-            if not 0 <= ty < 2**zoom:
-                continue
-            wrapped_tx = tx % 2**zoom
-            tile = cache / f'{zoom}-{wrapped_tx}-{ty}.png'
-            if not tile.exists() or time.time() - tile.stat().st_mtime > 7 * 86400:
-                response = session.get(f'https://tile.openstreetmap.org/{zoom}/{wrapped_tx}/{ty}.png',
-                                       headers={'User-Agent': USER_AGENT}, timeout=20)
-                response.raise_for_status()
-                tile.write_bytes(response.content)
-            with Image.open(tile) as src:
-                layer.paste(src.convert('RGB'), (round(tx * TILE - left), round(ty * TILE - top)))
+    layer = street_map(left, top, zoom, WIDTH, MAP_HEIGHT, session, cache)
     # Slightly darken the street map so the overlays read clearly.
     layer = Image.blend(layer, Image.new('RGB', layer.size, NAVY), 0.18)
     draw = ImageDraw.Draw(layer)
@@ -132,6 +141,23 @@ def _map_layer(lat, lon, airports, trace, track, color, session, cache, map_heig
     return layer
 
 
+def card_stats(aircraft: dict) -> list[tuple[str, object]]:
+    altitude = aircraft.get('alt_baro')
+    altitude = f'{altitude:,} ft' if isinstance(altitude, (int, float)) else (altitude or None)
+    gs, track = aircraft.get('gs'), aircraft.get('track')
+    stats = [
+        ('REGISTRATION', aircraft.get('r')),
+        ('AIRCRAFT', aircraft.get('_model_name') or aircraft.get('t')),
+        ('ALTITUDE', altitude),
+        ('GROUND SPEED', f'{gs:.0f} kt' if isinstance(gs, (int, float)) else gs),
+        ('TRACK', f'{track:.0f}°' if isinstance(track, (int, float)) else track),
+        ('ICAO HEX', str(aircraft.get('hex') or '').upper() or None),
+    ]
+    if aircraft.get('_duration_min'):
+        stats.append(('CODE HELD', f"{aircraft['_duration_min']} min"))
+    return stats
+
+
 def render_map(aircraft: dict, code: str, now: datetime, output: Path,
                cache: Path, session: requests.Session | None = None,
                trace: list[tuple[float, float]] | None = None) -> Path:
@@ -152,8 +178,12 @@ def render_map(aircraft: dict, code: str, now: datetime, output: Path,
     photo = aircraft.get('_photo') or {}
     photo_path = photo.get('path')
     has_photo = bool(photo_path and Path(photo_path).is_file())
+    airline = route.get('airline') or aircraft.get('_airline')
+    stats = card_stats(aircraft)
+    cols = 2 if has_photo else 3
+    rows = -(-len(stats) // cols) + (1 if (origin and destination) or airline else 0)
     # Without a photo the details need less room, so the map grows to fill it.
-    MAP_HEIGHT = 640 if has_photo else 780
+    MAP_HEIGHT = 640 if has_photo else (780 if rows < 4 else 740)
     card = Image.new('RGB', (WIDTH, HEIGHT), NAVY)
     card.paste(_map_layer(lat, lon, airports, trace, aircraft.get('track'), color,
                           session or requests.Session(), cache, MAP_HEIGHT), (0, MAP_TOP))
@@ -191,22 +221,9 @@ def render_map(aircraft: dict, code: str, now: datetime, output: Path,
     draw.rectangle((0, MAP_TOP + MAP_HEIGHT, WIDTH, MAP_TOP + MAP_HEIGHT + 4), fill=color)
 
     # Details
-    altitude = aircraft.get('alt_baro')
-    altitude = f'{altitude:,} ft' if isinstance(altitude, (int, float)) else (altitude or None)
-    gs = aircraft.get('gs')
-    track = aircraft.get('track')
-    stats = [
-        ('REGISTRATION', aircraft.get('r')),
-        ('AIRCRAFT', aircraft.get('_model_name') or aircraft.get('t')),
-        ('ALTITUDE', altitude),
-        ('GROUND SPEED', f'{gs:.0f} kt' if isinstance(gs, (int, float)) else gs),
-        ('TRACK', f'{track:.0f}°' if isinstance(track, (int, float)) else track),
-        ('ICAO HEX', str(aircraft.get('hex') or '').upper() or None),
-    ]
-    if aircraft.get('_duration_min'):
-        stats.append(('CODE HELD', f"{aircraft['_duration_min']} min"))
     top = MAP_TOP + MAP_HEIGHT + 34
-    row_h = 110 if has_photo else 100
+    # Share the space above the disclaimer between the rows, so none falls off the card.
+    row_h = min(110 if has_photo else 100, (DISCLAIMER_TOP - 10 - top) // rows)
     if has_photo:
         with Image.open(photo_path) as source:
             pic = ImageOps.fit(source.convert('RGB'), (420, 300))
@@ -220,9 +237,9 @@ def render_map(aircraft: dict, code: str, now: datetime, output: Path,
         note = 'Same model, not this aircraft' + ('  ·  card under the same licence' if 'SA' in licence else '')
         text, f = fit(draw, note, medium, 15, 420, 11)
         draw.text((48, top + 336), text, fill=MUTED, font=f)
-        x0, cols, col_w = 500, 2, 266
+        x0, col_w = 500, 266
     else:
-        x0, cols, col_w = 48, 3, 328
+        x0, col_w = 48, 328
     for i, (label, value) in enumerate(stats):
         col, row = i % cols, i // cols
         x, y = x0 + col * col_w, top + row * row_h
@@ -232,7 +249,6 @@ def render_map(aircraft: dict, code: str, now: datetime, output: Path,
         draw.text((x, y + 26), text, fill=TEXT if shown != 'n/a' else MUTED, font=f)
 
     lower = top + -(-len(stats) // cols) * row_h
-    airline = route.get('airline') or aircraft.get('_airline')
     if origin and destination:
         def label(a): return ascii_text(a.get('iata_code') or a.get('icao_code') or a.get('name') or '?')
         line = f'{label(origin)} to {label(destination)}' + (f'  ·  {ascii_text(airline)}' if airline else '')
@@ -243,6 +259,9 @@ def render_map(aircraft: dict, code: str, now: datetime, output: Path,
         draw.text((x0, lower), 'OPERATOR', fill=MUTED, font=mono(17))
         text, f = fit(draw, ascii_text(airline), bold, 30, WIDTH - 48 - x0, 18)
         draw.text((x0, lower + 26), text, fill=TEXT, font=f)
+
+    text, f = fit(draw, DISCLAIMER, medium, 24, WIDTH - 96, 18)
+    draw.text((48, DISCLAIMER_TOP), text, fill=TEXT, font=f)
 
     # Data credits, required by the OpenStreetMap and adsb.lol (ODbL) licences: kept small,
     # in the map's bottom-right corner like any web map.

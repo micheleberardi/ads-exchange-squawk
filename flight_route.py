@@ -11,11 +11,14 @@ from __future__ import annotations
 import json
 from math import asin, cos, radians, sin, sqrt
 from pathlib import Path
+import re
 import time
 
 import requests
 
 ADSBDB_URL = "https://api.adsbdb.com/v0/callsign/{callsign}"
+AIRLINE_URL = "https://api.adsbdb.com/v0/airline/{code}"
+AIRLINE_CACHE_SECONDS = 30 * 86400
 USER_AGENT = "SquawkRadar/0.2 (https://github.com/micheleberardi/ads-exchange-squawk)"
 CACHE_SECONDS = 24 * 3600
 
@@ -87,3 +90,36 @@ def flight_route(callsign: object, lat: object, lon: object, cache_file: Path,
     if route and _fits(route, lat, lon):
         return route
     return None
+
+
+def airline_name(callsign: object, cache_file: Path, session: requests.Session | None = None) -> str | None:
+    """Operator from an airline callsign (RUK31TD -> Ryanair UK).
+
+    Private aircraft transmit their registration instead, so they get None: the name of a
+    private owner is never looked up.
+    """
+    match = re.fullmatch(r"([A-Z]{3})\d[A-Z0-9]*", str(callsign or "").strip().upper())
+    if not match:
+        return None
+    code = match.group(1)
+    try:
+        cache = json.loads(cache_file.read_text())
+    except (OSError, ValueError):
+        cache = {}
+    entry = cache.get(code)
+    if entry and time.time() - entry.get("at", 0) < AIRLINE_CACHE_SECONDS:
+        return entry.get("name")
+    try:
+        response = (session or requests.Session()).get(AIRLINE_URL.format(code=code),
+                                                       headers={"User-Agent": USER_AGENT}, timeout=15)
+        if response.status_code != 404:
+            response.raise_for_status()
+        found = response.json().get("response") if response.ok else None
+    except (requests.RequestException, ValueError):
+        return None  # not cached: try again next time
+    # Several airlines can share a code over the years; name one only when it is unambiguous.
+    name = found[0].get("name") if isinstance(found, list) and len(found) == 1 else None
+    cache[code] = {"at": time.time(), "name": name}
+    cache_file.parent.mkdir(parents=True, exist_ok=True)
+    cache_file.write_text(json.dumps(cache))
+    return name
