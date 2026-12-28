@@ -88,8 +88,8 @@ with `python reel.py --demo data/reels/demo.mp4`, a made-up flight labelled DEMO
 
 With `--reels-3d` a reel opens with the card, then shows the aircraft in flight, its transponder and
 the map. The scenes are short clips made once with Blender (`sh scripts/scene3d/make.sh`, on a
-desktop computer) and kept in `data/scene3d`; the machine that makes the reels only needs that
-folder and `ffmpeg`. Only aircraft that look like one of the two models get them (twin-engine
+desktop computer) and kept in `data/scene3d`, which is part of this repository; the machine that
+makes the reels only needs `ffmpeg`. Only aircraft that look like one of the two models get them (twin-engine
 airliners with engines under the wings, high-wing Cessnas), and only if the clip for that code
 exists: every other flight gets the usual reel. The scenes are illustrations and say so on screen
 and in the caption: no airline livery, no crew, nothing about what happened on board.
