@@ -63,6 +63,8 @@ def _draw_plane(draw: ImageDraw.ImageDraw, x: float, y: float, heading: float | 
 
 
 class Scene:
+    panel_at = (0.3, 0.9, 1.5)  # seconds at which the panel layers appear
+
     def __init__(self, aircraft: dict, event: dict, cache: Path, session: requests.Session,
                  seconds: float = SECONDS, narrated: bool = False):
         self.aircraft, self.event = aircraft, event
@@ -205,7 +207,7 @@ class Scene:
 
         frame.paste(NAVY, (0, 0), self.fade)
         frame.paste(self.header, (0, 0), self.header)
-        for layer, start in zip(self.panel, (0.3, 0.9, 1.5)):
+        for layer, start in zip(self.panel, self.panel_at):
             shown = ease((t - start) / 0.5)
             if shown > 0:
                 alpha = layer.getchannel("A").point(lambda v: round(v * shown))

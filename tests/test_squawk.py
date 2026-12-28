@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import history
 import map_image
 import reel
+import reel3d
 import squawk
 import voice
 from flight_route import airline_name
@@ -228,12 +229,14 @@ class ReelRun(unittest.TestCase):
         event = {**event, "flight": "DEMO123", "t": "B738", **changes}
         (self.data / "history").mkdir(exist_ok=True)
         (self.data / "history" / "2026-12-27.json").write_text(json.dumps([event]))
-        post = lambda kind: lambda *args, **kwargs: self.posts.append((kind, args[0])) or "id"
+        self.options = []
+        post = lambda kind: lambda *args, **kwargs: (self.posts.append((kind, args[0])), self.options.append(kwargs)) and "id"
         argv = ["history.py", "--date", "2026-12-27", "--database", str(self.data / "sent.sqlite3"), *options]
         with mock.patch.object(sys, "argv", argv), contextlib.redirect_stdout(out), \
                 mock.patch.object(history, "as_aircraft", lambda *a: dict(aircraft)), \
                 mock.patch.object(history, "render", lambda *a: Path("card.png")), \
                 mock.patch.object(reel, "render_reel", lambda *a: Path("reel.mp4")), \
+                mock.patch.object(reel3d, "render_reel", lambda *a: Path("reel3d.mp4")), \
                 mock.patch.object(voice, "available", lambda: True), \
                 mock.patch.multiple(squawk, configured=lambda _p: True, publish_instagram=post("card"),
                                     publish_facebook=post("card"), publish_instagram_reel=post("reel"),
@@ -255,6 +258,21 @@ class ReelRun(unittest.TestCase):
             self.run_history("--publish-instagram")
             self.assertEqual([kind for kind, _ in self.posts], ["card"])
 
+    def test_3d_reel_is_labelled_credited_and_falls_back_to_the_usual_one(self):
+        flags = ("--publish-instagram", "--as-reels", "--reels-3d")
+        with tempfile.TemporaryDirectory() as tmp:
+            self.data = Path(tmp)
+            self.run_history(*flags)  # no clips on this machine
+            self.assertNotIn(reel3d.LABEL_3D, self.posts[0][1])
+            self.assertNotIn("cover_ms", self.options[0])
+        with tempfile.TemporaryDirectory() as tmp:
+            self.data = Path(tmp)
+            (self.data / "scene3d").mkdir()
+            with mock.patch.object(reel3d, "scenes", lambda *a: {"credit": "3D model: X (GPL-2.0)"}):
+                self.run_history(*flags)
+            for text in (reel3d.LABEL_3D, "3D model: X (GPL-2.0)", voice.LABEL, squawk.DISCLAIMER):
+                self.assertIn(text, self.posts[0][1])
+            self.assertEqual(self.options[0], {"synthetic": True, "cover_ms": reel3d.COVER_MS})
 
     def test_parked_aircraft_get_no_reel_and_one_flight_can_be_chosen(self):
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
@@ -339,6 +357,44 @@ class Reel(unittest.TestCase):
             self.assertGreaterEqual(left, reel.MARGIN, text)
             self.assertLessEqual(right, reel.RIGHT if bottom > 1150 else reel.SAFE_RIGHT, text)
             self.assertTrue(reel.SAFE_TOP <= top and bottom <= reel.SAFE_BOTTOM, text)
+
+    def test_3d_reel_goes_from_card_to_plane_to_cockpit_to_map(self):
+        aircraft, event = reel.demo_flight()
+        blank = lambda _l, _t, _z, width, height, *_: Image.new("RGB", (width, height))
+        colours = {"plane": (200, 0, 0), "cockpit": (0, 200, 0)}
+
+        class Still:
+            def __init__(self, path):
+                self.image = Image.new("RGB", (reel.WIDTH, reel.HEIGHT), colours[str(path)])
+
+            def at(self, t):
+                assert 0 <= round(t, 6), t
+                return self.image
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(reel, "street_map", blank), \
+                mock.patch.object(reel3d, "Clip", Still):
+            card = Path(tmp) / "card.png"
+            Image.new("RGB", (1080, 1350), (0, 0, 200)).save(card)
+            tail = reel3d.MapScene(aircraft, event, Path("unused"), None, 10, narrated=True)
+            scene = reel3d.Scene3D(card, {"plane": "plane", "cockpit": "cockpit", "shown": "Boeing 737-800",
+                                          "credit": "3D model"}, tail)
+            middle = [scene.frame(t).getpixel((reel.WIDTH // 2, 800)) for t in (0.5, 4, 9)]
+            for n in range(round(12 * reel.FPS)):  # every moment, blends included, has a picture
+                if n % 3 == 0:
+                    scene.frame(n / reel.FPS)
+            last = scene.frame(21)
+        self.assertEqual([max(range(3), key=pixel.__getitem__) for pixel in middle], [2, 0, 1])
+        self.assertEqual(last.size, (reel.WIDTH, reel.HEIGHT))
+
+    def test_3d_clips_only_for_aircraft_that_look_like_them(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("airliner", "cessna", "cockpit737-7700", "cockpit172-7700"):
+                (Path(tmp) / f"{name}.mp4").touch()
+            shown = {t: (reel3d.scenes({"t": t}, "7700", Path(tmp)) or {}).get("shown")
+                     for t in ("B738", "A20N", "C172", "C150", "C17", "B744", "A388", "E145", "EC35", "SR20", None)}
+            self.assertIsNone(reel3d.scenes({"t": "B738"}, "7600", Path(tmp)))  # clip not made yet
+        self.assertEqual({t for t, s in shown.items() if s == "Boeing 737-800"}, {"B738", "A20N"})
+        self.assertEqual({t for t, s in shown.items() if s == "Cessna 172"}, {"C172", "C150"})
 
     def test_event_without_path_stays_still(self):
         event = {"code": "7600", "start": 0, "end": 60, "lat": 41.2, "lon": 14.1}

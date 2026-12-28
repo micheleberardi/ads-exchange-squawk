@@ -320,11 +320,12 @@ def _upload_video(path: str, video: Path, token: str, session: requests.Session)
         raise ValueError(f"Meta refused the video: {response.text[:300]}")
 
 
-def publish_instagram_reel(message: str, video: Path, session: requests.Session, synthetic: bool = True) -> str:
-    """Upload and publish a reel; `synthetic` declares the computer-made narration to Instagram."""
+def publish_instagram_reel(message: str, video: Path, session: requests.Session, synthetic: bool = True,
+                           cover_ms: int = COVER_MS) -> str:
+    """Upload and publish a reel; `synthetic` declares computer-made narration or images to Instagram."""
     token = os.environ["FACEBOOK_PAGE_ACCESS_TOKEN"]
     data = {"media_type": "REELS", "upload_type": "resumable", "caption": message[:2200],
-            "thumb_offset": COVER_MS, "access_token": token}
+            "thumb_offset": cover_ms, "access_token": token}
     if synthetic:
         data["is_ai_generated"] = "true"
     response = session.post(f"{GRAPH}/{os.environ['INSTAGRAM_USER_ID']}/media", data=data, timeout=45)

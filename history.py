@@ -262,6 +262,21 @@ def reel_caption(aircraft: dict, event: dict, narrated: bool) -> str:
     return text
 
 
+def make_reel(aircraft: dict, event: dict, data_dir: Path, session: requests.Session, narrated: bool,
+              in_3d: bool) -> tuple[Path, str, dict]:
+    """The video, its caption, and the options for publishing it on Instagram."""
+    import reel
+    import reel3d
+    output, cache = reel_path(event, data_dir), data_dir / "tile-cache"
+    message = reel_caption(aircraft, event, narrated)
+    clips = reel3d.scenes(aircraft, event["code"], data_dir / "scene3d") if in_3d else None
+    if not clips:
+        return reel.render_reel(aircraft, event, output, cache, session, narrated), message, {"synthetic": narrated}
+    message = message.replace(squawk.DISCLAIMER, f"{squawk.DISCLAIMER}\n{reel3d.LABEL_3D}. {clips['credit']}.")
+    return (reel3d.render_reel(aircraft, event, clips, output, cache, session, narrated), message,
+            {"synthetic": True, "cover_ms": reel3d.COVER_MS})
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--date", help="UTC day to process, YYYY-MM-DD (default: yesterday)")
@@ -271,6 +286,8 @@ def main() -> int:
     parser.add_argument("--reel-preview", action="store_true", help="render vertical videos without publishing")
     parser.add_argument("--as-reels", action="store_true",
                         help="with --publish-...: publish vertical videos instead of cards")
+    parser.add_argument("--reels-3d", action="store_true",
+                        help="reels open with the 3D clips in data/scene3d, for the aircraft that have one")
     parser.add_argument("--silent", action="store_true", help="reels without narration")
     parser.add_argument("--dry-run", action="store_true",
                         help="with --publish-...: prepare the posts and show them, publish nothing")
@@ -339,8 +356,7 @@ def main() -> int:
                 if args.map_preview:
                     print(f"Image: {render(aircraft, e, data_dir, session)}")
                 if args.reel_preview:
-                    from reel import render_reel
-                    print(f"Reel: {render_reel(aircraft, e, reel_path(e, data_dir), data_dir / 'tile-cache', session, narrated)}")
+                    print(f"Reel: {make_reel(aircraft, e, data_dir, session, narrated, args.reels_3d)[0]}")
         return 0
 
     failed = False
@@ -363,9 +379,7 @@ def main() -> int:
             when = datetime.fromtimestamp(e["start"], timezone.utc)
             try:
                 if args.as_reels:
-                    from reel import render_reel
-                    media = render_reel(aircraft, e, reel_path(e, data_dir), data_dir / "tile-cache", session, narrated)
-                    message = reel_caption(aircraft, e, narrated)
+                    media, message, options = make_reel(aircraft, e, data_dir, session, narrated, args.reels_3d)
                 else:
                     media = render(aircraft, e, data_dir, session)
                     message = squawk.facebook_message(aircraft, e["code"], when)
@@ -382,7 +396,7 @@ def main() -> int:
                     if args.as_reels and platform == "facebook":
                         result = squawk.publish_facebook_reel(message, media, session)
                     elif args.as_reels:
-                        result = squawk.publish_instagram_reel(message, media, session, synthetic=narrated)
+                        result = squawk.publish_instagram_reel(message, media, session, **options)
                     elif platform == "facebook":
                         result = squawk.publish_facebook(message, media, session)
                     else:
