@@ -346,7 +346,7 @@ def main() -> int:
     for e in events:
         when = datetime.fromtimestamp(e["start"], timezone.utc)
         print(f"  {when:%H:%M} UTC  {e['code']}  {(e.get('flight') or e['hex']).upper():<9} "
-              f"{e.get('t') or '?':<5} {round((e['end'] - e['start']) / 60):>4} min  "
+              f"{e.get('r') or '?':<8} {e.get('t') or '?':<5} {round((e['end'] - e['start']) / 60):>4} min  "
               f"{e['lat']:.2f},{e['lon']:.2f}")
 
     if not platforms:
@@ -370,7 +370,7 @@ def main() -> int:
                 continue
             if e["code"] == "7500" and not args.allow_7500:
                 print(f"Held for review (7500 is not published automatically): {e['hex']} "
-                      f"{(e.get('flight') or '').strip()}  - rerun with --allow-7500 to post it")
+                      f"{e.get('r') or ''} {(e.get('flight') or '').strip()}  - rerun with --allow-7500 to post it")
                 continue
             if posted >= args.max_posts or this_run >= args.per_run:
                 break
@@ -384,7 +384,7 @@ def main() -> int:
                     media = render(aircraft, e, data_dir, session)
                     message = squawk.facebook_message(aircraft, e["code"], when)
             except Exception as exc:  # keep going with the other events
-                print(f"Rendering failed for {e['hex']}: {exc}", file=sys.stderr)
+                print(f"Rendering failed for {e['hex']} {e.get('r') or '?'}: {exc}", file=sys.stderr)
                 failed = True
                 continue
             if args.dry_run:
@@ -401,13 +401,13 @@ def main() -> int:
                         result = squawk.publish_facebook(message, media, session)
                     else:
                         result = squawk.publish_instagram(message, media, session)
-                    print(f"Published {e['hex']} {e['code']} to {keys[platform]}: {result}")
+                    print(f"Published {e['hex']} {e.get('r') or '?'} {e['code']} to {keys[platform]}: {result}")
                     db.execute("INSERT OR REPLACE INTO sent VALUES (?, ?, ?, ?)",
                                (e["hex"], e["code"], keys[platform], when.isoformat()))
                     db.commit()
                 except Exception as exc:  # keep going with the other events
                     failed = True
-                    print(f"Publishing {e['hex']} to {platform} failed: {squawk.redact(exc)}", file=sys.stderr)
+                    print(f"Publishing {e['hex']} {e.get('r') or '?'} to {platform} failed: {squawk.redact(exc)}", file=sys.stderr)
             posted += 1
     return 1 if failed else 0
 
