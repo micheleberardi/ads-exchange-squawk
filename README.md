@@ -13,7 +13,7 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Set `FACEBOOK_PAGE_ID` and `FACEBOOK_PAGE_ACCESS_TOKEN` in `.env` for Facebook. The token must belong to the Squawk Radar Page and be able to create content. X requires four OAuth 1.0a credentials listed in `.env.example`; X API access has not been enabled for this project. Never commit credentials.
+Set `FACEBOOK_PAGE_ID` and `FACEBOOK_PAGE_ACCESS_TOKEN` in `.env` for Facebook. The token must belong to the Squawk Radar Page and be able to create content. X requires the four OAuth 1.0a credentials listed in `.env.example` (the access token must be created with Read and write permission) and prepaid API credits; `python squawk.py --check-x` says which account they belong to without posting. Add `--publish-x` to `history.py`, or `--publish` to `squawk.py`, to post there. Never commit credentials.
 
 A short-lived token from Graph API Explorer expires quickly. To obtain a longer-lived Page token, get a **fresh User Access Token** with `pages_show_list`, `pages_read_engagement`, and `pages_manage_posts`. Add `META_APP_ID`, `META_APP_SECRET`, and `META_USER_ACCESS_TOKEN` temporarily to `.env`, then run `.venv/bin/python scripts/renew_facebook_token.py`. The script verifies the Page token, saves it, and removes those temporary values. Meta may still invalidate a token after account or permission changes.
 

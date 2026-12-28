@@ -294,6 +294,32 @@ class Text(unittest.TestCase):
             self.assertIn(squawk.DISCLAIMER, squawk.facebook_message(plane(code), code, NOW))
             self.assertIn("unconfirmed", squawk.x_message(plane(code), code, NOW))
 
+    def test_x_caption_fits_and_has_no_link(self):
+        far = plane(t="B738", r="EI-DCL", hex="4ca9c2", _duration_min=12, _place={"en": "A" * 200})
+        near = {**far, "_place": {"en": "Shannon, Ireland"}}
+        for code in squawk.CODES:
+            for aircraft in (far, near):
+                text = squawk.x_message(aircraft, code, NOW, "3D illustration, synthetic narration.")
+                self.assertLessEqual(len(text), 280)
+                self.assertNotIn("http", text)
+                self.assertIn("synthetic narration", text)
+                self.assertTrue(text.endswith("#B738 #EIDCL #4CA9C2"), text)
+            self.assertIn("Near Shannon", text)
+
+    def test_x_uploads_a_reel_as_video(self):
+        keys = {k: "test" for k in ("X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_TOKEN_SECRET")}
+        with mock.patch.dict(os.environ, keys), mock.patch("tweepy.API") as api, mock.patch("tweepy.Client") as client:
+            upload = api.return_value.media_upload
+            upload.return_value = mock.Mock(media_id=7, processing_info={"state": "succeeded"})
+            client.return_value.create_tweet.return_value = mock.Mock(data={"id": "99"})
+            self.assertEqual(squawk.publish_x("hi", Path("a.mp4")), "99")
+            self.assertEqual(upload.call_args.kwargs["media_category"], "tweet_video")
+            upload.return_value.processing_info = {"state": "failed"}
+            client.return_value.create_tweet.reset_mock()
+            with self.assertRaises(RuntimeError):
+                squawk.publish_x("hi", Path("a.mp4"))
+            client.return_value.create_tweet.assert_not_called()
+
     def test_caption_ends_with_the_aircraft_hashtags(self):
         for changes, tags in (({"t": "B738", "r": "EI-DCL", "hex": "4ca9c2"}, "#ADSB #B738 #EIDCL #4CA9C2"),
                               ({"t": "C172", "r": None, "hex": "a1b2c3"}, "#ADSB #C172 #A1B2C3"),

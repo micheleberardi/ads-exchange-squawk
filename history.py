@@ -282,6 +282,7 @@ def main() -> int:
     parser.add_argument("--date", help="UTC day to process, YYYY-MM-DD (default: yesterday)")
     parser.add_argument("--publish-facebook", action="store_true")
     parser.add_argument("--publish-instagram", action="store_true")
+    parser.add_argument("--publish-x", action="store_true")
     parser.add_argument("--map-preview", action="store_true", help="render cards without publishing")
     parser.add_argument("--reel-preview", action="store_true", help="render vertical videos without publishing")
     parser.add_argument("--as-reels", action="store_true",
@@ -320,6 +321,7 @@ def main() -> int:
         saved.write_text(json.dumps(events))
 
     platforms = (["facebook"] if args.publish_facebook else []) + (["instagram"] if args.publish_instagram else [])
+    platforms += ["x"] if args.publish_x else []
     for platform in platforms:
         if not squawk.configured(platform):
             print(f"Missing {platform} credentials", file=sys.stderr)
@@ -387,13 +389,23 @@ def main() -> int:
                 print(f"Rendering failed for {e['hex']} {e.get('r') or '?'}: {exc}", file=sys.stderr)
                 failed = True
                 continue
+            x_text = ""
+            if "x" in todo:
+                note = ""
+                if args.as_reels:   # both are also written on the video
+                    note = "3D illustration, synthetic narration." if "cover_ms" in options and narrated else (
+                        "3D illustration." if "cover_ms" in options else "Synthetic narration." if narrated else "")
+                x_text = squawk.x_message(aircraft, e["code"], when, note)
             if args.dry_run:
-                print(f"\nDRY RUN, not published. {media} -> {', '.join(keys[p] for p in todo)}\n{message}\n")
+                print(f"\nDRY RUN, not published. {media} -> {', '.join(keys[p] for p in todo)}\n{message}\n"
+                      + (f"\nOn X:\n{x_text}\n" if x_text else ""))
                 posted += 1
                 continue
             for platform in todo:
                 try:
-                    if args.as_reels and platform == "facebook":
+                    if platform == "x":
+                        result = squawk.publish_x(x_text, media)
+                    elif args.as_reels and platform == "facebook":
                         result = squawk.publish_facebook_reel(message, media, session)
                     elif args.as_reels:
                         result = squawk.publish_instagram_reel(message, media, session, **options)

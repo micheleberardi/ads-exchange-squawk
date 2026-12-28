@@ -111,28 +111,23 @@ def aircraft_identity(aircraft: dict) -> str:
     return field(aircraft.get("flight")) or field(aircraft.get("r")) or str(aircraft["hex"]).upper()
 
 
-def flight_url(icao: str, when: datetime | None = None) -> str:
-    """Globe link to this aircraft; with `when`, it opens the trace at the alert time."""
-    url = f"https://adsb.lol/?icao={quote(icao, safe='')}"
-    if when is not None:
-        when = when.astimezone(timezone.utc)
-        url += f"&showTrace={when:%Y-%m-%d}&trackLabels&timestamp={int(when.timestamp())}"
-    return url
-
-
-def x_message(aircraft: dict, code: str, now: datetime) -> str:
-    flight = aircraft_identity(aircraft)[:12]
-    meaning = CODES[code][0]
+def x_message(aircraft: dict, code: str, now: datetime, note: str = "") -> str:
+    """Caption for X. No link: X charges a post with a link about 13 times as much."""
     place = (aircraft.get("_place") or {}).get("en")
-    message = (f"✈️ {flight} · Squawk {code}: {meaning}.\n"
-               + (f"Near {place}.\n" if place else "")
-               + f"ADS-B signal; incident unconfirmed. {now:%Y-%m-%d %H:%M} UTC\n"
-               f"{flight_url(str(aircraft['hex']).lower(), now)}")
-    if len(message) > 280:
-        message = message.replace(f"Near {place}.\n", "") if place else message
-    if len(message) > 280:
-        raise ValueError("X post exceeds 280 characters")
-    return message
+    minutes = aircraft.get("_duration_min")
+    required = [f"✈️ {aircraft_identity(aircraft)[:12]} · Squawk {code}: {CODES[code][0]}.",
+                f"{now:%d %b %Y, %H:%M} UTC. ADS-B signal; incident unconfirmed."]
+    tags = f"#SquawkRadar #Squawk{code}{aircraft_hashtags(aircraft)}"
+    # The first extras to go when the text is too long are the last ones here.
+    extras = [note, f"Near {place}." if place else "", f"Code held for {minutes} min." if minutes else ""]
+    extras = [extra for extra in extras if extra]
+    while True:
+        message = "\n".join(required + extras + ["", tags])
+        if len(message) <= 280:
+            return message
+        if not extras:
+            raise ValueError("X post exceeds 280 characters")
+        extras.pop()
 
 
 def aircraft_hashtags(aircraft: dict) -> str:
@@ -186,18 +181,42 @@ def facebook_message(aircraft: dict, code: str, now: datetime) -> str:
     return "\n".join(lines)
 
 
-def publish_x(message: str, image: Path) -> None:
+def x_client():
     import tweepy
-    auth = tweepy.OAuth1UserHandler(
-        os.environ["X_API_KEY"], os.environ["X_API_SECRET"],
-        os.environ["X_ACCESS_TOKEN"], os.environ["X_ACCESS_TOKEN_SECRET"],
-    )
-    media = tweepy.API(auth).media_upload(filename=str(image))
-    client = tweepy.Client(
+    return tweepy.Client(
         consumer_key=os.environ["X_API_KEY"], consumer_secret=os.environ["X_API_SECRET"],
         access_token=os.environ["X_ACCESS_TOKEN"], access_token_secret=os.environ["X_ACCESS_TOKEN_SECRET"],
     )
-    client.create_tweet(text=message, media_ids=[media.media_id])
+
+
+def publish_x(message: str, media: Path) -> str:
+    """Post an image or an .mp4 on X; returns the id of the post."""
+    import tweepy
+    api = tweepy.API(tweepy.OAuth1UserHandler(
+        os.environ["X_API_KEY"], os.environ["X_API_SECRET"],
+        os.environ["X_ACCESS_TOKEN"], os.environ["X_ACCESS_TOKEN_SECRET"],
+    ))
+    if media.suffix == ".mp4":
+        uploaded = api.media_upload(filename=str(media), chunked=True, media_category="tweet_video")
+        state = (getattr(uploaded, "processing_info", None) or {}).get("state", "succeeded")
+        if state != "succeeded":
+            raise RuntimeError(f"X could not process the video ({state})")
+    else:
+        uploaded = api.media_upload(filename=str(media))
+    return str(x_client().create_tweet(text=message, media_ids=[uploaded.media_id]).data["id"])
+
+
+def check_x() -> int:
+    """Read-only: which account the X keys belong to."""
+    if not configured("x"):
+        print("Missing X credentials: the four X_... values in .env", file=sys.stderr)
+        return 2
+    try:
+        print(f"X account: @{x_client().get_me(user_auth=True).data.username}")
+    except Exception as exc:
+        print(f"X: {redact(exc)}", file=sys.stderr)
+        return 1
+    return 0
 
 
 # One Graph API version for every Meta call; override with GRAPH_API_VERSION in .env.
@@ -564,8 +583,8 @@ def run(platforms: list[str], database: Path, map_preview: bool = False, allow_7
                         media_id = publish_instagram(facebook_message(aircraft, code, now), image, session)
                         print(f"Published {icao} squawk {code} to Instagram: {media_id}")
                     else:
-                        publish_x(x_message(aircraft, code, now), image)
-                        print(f"Published {icao} squawk {code} to X")
+                        post_id = publish_x(x_message(aircraft, code, now), image)
+                        print(f"Published {icao} squawk {code} to X: {post_id}")
                     db.execute("INSERT OR REPLACE INTO sent VALUES (?, ?, ?, ?)",
                                (icao, code, platform, now.isoformat()))
                     mark_seen(db, icao, code, platform, now)
@@ -587,10 +606,13 @@ def main() -> int:
                         help="also publish 7500 (hijack) alerts; by default they are only listed for review")
     parser.add_argument("--check-meta", action="store_true",
                         help="Check the Facebook and Instagram credentials (read-only) and exit")
+    parser.add_argument("--check-x", action="store_true", help="Check the X credentials (read-only) and exit")
     parser.add_argument("--database", type=Path, default=Path("data/sent.sqlite3"))
     args = parser.parse_args()
     if args.check_meta:
         return check_meta(requests.Session())
+    if args.check_x:
+        return check_x()
     platforms = ((["x"] if args.publish else []) + (["facebook"] if args.publish_facebook else [])
                  + (["instagram"] if args.publish_instagram else []))
     return run(platforms, args.database, args.map_preview, args.allow_7500)
