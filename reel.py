@@ -28,13 +28,17 @@ WIDTH, HEIGHT, FPS = 1080, 1920, 30
 SECONDS = 10               # shortest reel; it grows when the narration needs longer
 VOICE_START = 0.4
 MAP_HEIGHT = 1400
-FOCUS_Y = 790              # where the flight is centred: clear of the header and of the panel
+FOCUS_Y = 805              # where the flight is centred: clear of the header and of the panel
 START_ZOOM = 0.80          # the map starts this much smaller than it ends
 MAX_SCALE = 1.7            # most the map tiles are enlarged, for bigger names and flight path
 FLY_START, HOLD = 1.0, 2.5  # seconds before the flight moves, and still at the end
-MARGIN = 64
-RIGHT = WIDTH - 150        # Instagram and Facebook draw their buttons over the right edge
-FADE_TOP = 980            # the map fades into the panel from here
+# Measured on an iPhone: Instagram fills the screen by cutting about 56 px from each side, and
+# covers the top bar, the buttons on the right (from y 1190 down) and the caption at the bottom.
+MARGIN = 112
+SAFE_TOP, SAFE_BOTTOM = 250, 1560
+SAFE_RIGHT = WIDTH - MARGIN        # above the buttons
+RIGHT = 890                        # beside the buttons
+FADE_TOP = 1040            # the map fades into the panel from here
 
 
 def ease(t: float) -> float:
@@ -73,9 +77,9 @@ class Scene:
         for zoom in range(8, 1, -1):
             pts = [world_xy(lat, lon, zoom) for lat, lon in self.path]
             xs, ys = [p[0] for p in pts], [p[1] for p in pts]
-            if max(xs) - min(xs) < WIDTH - 320 and max(ys) - min(ys) < 520:
+            if max(xs) - min(xs) < WIDTH - 320 and max(ys) - min(ys) < 540:
                 break
-        room = min((WIDTH - 320) / max(1, max(xs) - min(xs)), 520 / max(1, max(ys) - min(ys)))
+        room = min((WIDTH - 320) / max(1, max(xs) - min(xs)), 540 / max(1, max(ys) - min(ys)))
         self.end_scale = max(1.0, min(MAX_SCALE, room))
         self.start_scale = self.end_scale * START_ZOOM
         self.width, self.height = round(WIDTH / self.start_scale) + 2, round(MAP_HEIGHT / self.start_scale) + 2
@@ -86,7 +90,7 @@ class Scene:
         self.fade = Image.new("L", (1, HEIGHT), 0)
         for y in range(HEIGHT):
             down = ease((y - FADE_TOP) / (MAP_HEIGHT - 60 - FADE_TOP))
-            up = 0.85 * (1 - ease((y - 330) / 170))
+            up = 0.85 * (1 - ease((y - 420) / 150))
             self.fade.putpixel((0, y), round(255 * max(down, up)))
         self.fade = self.fade.resize((WIDTH, HEIGHT))
         self.header, self.panel = self._header(), self._panel()
@@ -97,18 +101,18 @@ class Scene:
 
     def _header(self) -> Image.Image:
         layer, draw = self._layer()
-        draw.ellipse((MARGIN, 178, MARGIN + 28, 206), outline=RADAR, width=4)
-        draw.ellipse((MARGIN + 9, 187, MARGIN + 19, 197), fill=RADAR)
+        draw.ellipse((MARGIN, 264, MARGIN + 22, 286), outline=RADAR, width=3)
+        draw.ellipse((MARGIN + 7, 271, MARGIN + 15, 279), fill=RADAR)
         brand = "SQUAWK RADAR" + ("  DEMO" if self.aircraft.get("_demo") else "")
-        draw.text((MARGIN + 42, 172), brand, fill=RADAR, font=mono(30))
-        pill, pill_font = f"SQUAWK {self.event['code']}", mono(34)
-        w = draw.textlength(pill, font=pill_font) + 48
-        draw.rounded_rectangle((WIDTH - MARGIN - w, 164, WIDTH - MARGIN, 222), radius=29, fill=self.color)
-        draw.text((WIDTH - MARGIN - w + 24, 170), pill, fill=NAVY, font=pill_font)
-        text, f = fit(draw, self.title, bold, 82, WIDTH - 2 * MARGIN, 40)
-        draw.text((MARGIN, 240), text, fill=self.color, font=f)
-        text, f = fit(draw, DISCLAIMER, medium, 34, WIDTH - 2 * MARGIN, 24)
-        draw.text((MARGIN, 346), text, fill=TEXT, font=f)
+        draw.text((MARGIN + 33, 259), brand, fill=RADAR, font=mono(24))
+        pill, pill_font = f"SQUAWK {self.event['code']}", mono(24)
+        w = draw.textlength(pill, font=pill_font) + 36
+        draw.rounded_rectangle((SAFE_RIGHT - w, 254, SAFE_RIGHT, 296), radius=21, fill=self.color)
+        draw.text((SAFE_RIGHT - w + 18, 259), pill, fill=NAVY, font=pill_font)
+        text, f = fit(draw, self.title, bold, 58, SAFE_RIGHT - MARGIN, 36)
+        draw.text((MARGIN, 310), text, fill=self.color, font=f)
+        text, f = fit(draw, DISCLAIMER, medium, 27, SAFE_RIGHT - MARGIN, 20)
+        draw.text((MARGIN, 384), text, fill=TEXT, font=f)
         return layer
 
     def _panel(self) -> list[Image.Image]:
@@ -117,33 +121,33 @@ class Scene:
         when = datetime.fromtimestamp(self.event["start"], timezone.utc)
         first, draw = self._layer()
         flight = ascii_text(str(a.get("flight") or a.get("r") or a.get("hex") or "").strip().upper())
-        text, f = fit(draw, flight, bold, 92, limit, 48)
-        draw.text((MARGIN, 1090), text, fill=TEXT, font=f)
+        text, f = fit(draw, flight, bold, 64, limit, 40)
+        draw.text((MARGIN, 1140), text, fill=TEXT, font=f)
         airline = (a.get("_route") or {}).get("airline") or a.get("_airline")
         # Operator (none for private aircraft) and model, the two things viewers ask first.
-        y = 1200
+        y = 1218
         for value, color in ((airline, self.color), (a.get("_model_name") or a.get("t"), TEXT)):
             if value:
-                text, f = fit(draw, ascii_text(value), bold, 50, limit, 30)
+                text, f = fit(draw, ascii_text(value), bold, 36, limit, 24)
                 draw.text((MARGIN, y), text, fill=color, font=f)
-                y += 60
-        draw.text((MARGIN, 1326), f"{when:%d %b %Y, %H:%M} UTC", fill=MUTED, font=medium(34))
+                y += 44
+        draw.text((MARGIN, y + 6), f"{when:%d %b %Y, %H:%M} UTC", fill=MUTED, font=medium(26))
         second, draw = self._layer()
         place = (a.get("_place") or {}).get("en")
         text = f"Code first seen near {ascii_text(place)}" if place else f"Code first seen at {a['lat']:.2f}, {a['lon']:.2f}"
-        text, f = fit(draw, text, bold, 36, limit, 24)
-        draw.text((MARGIN, 1370), text, fill=TEXT, font=f)
+        text, f = fit(draw, text, medium, 26, limit, 20)
+        draw.text((MARGIN, 1346), text, fill=TEXT, font=f)
         third, draw = self._layer()
         stats = dict(card_stats(a))
         shown = [(k, stats[k]) for k in ("CODE HELD", "ALTITUDE", "GROUND SPEED") if stats.get(k) not in (None, "")]
         for i, (label, value) in enumerate(shown):
             x = MARGIN + i * (limit // 3)
-            draw.text((x, 1436), label, fill=MUTED, font=mono(24))
-            text, f = fit(draw, ascii_text(value), bold, 54, limit // 3 - 20, 30)
-            draw.text((x, 1464), text, fill=self.color if label == "CODE HELD" else TEXT, font=f)
-        draw.text((MARGIN, 1540), "© OpenStreetMap contributors  ·  Data: adsb.lol (ODbL)", fill=MUTED, font=medium(24))
+            draw.text((x, 1398), label, fill=MUTED, font=mono(19))
+            text, f = fit(draw, ascii_text(value), bold, 38, limit // 3 - 20, 24)
+            draw.text((x, 1420), text, fill=self.color if label == "CODE HELD" else TEXT, font=f)
+        draw.text((MARGIN, 1484), "© OpenStreetMap contributors  ·  Data: adsb.lol (ODbL)", fill=MUTED, font=medium(20))
         if self.narrated:
-            draw.text((MARGIN, 1570), voice.LABEL, fill=MUTED, font=medium(24))
+            draw.text((MARGIN, 1510), voice.LABEL, fill=MUTED, font=medium(20))
         return [first, second, third]
 
     def position(self, clock: float) -> tuple[int, float, float]:
@@ -215,7 +219,7 @@ def render_reel(aircraft: dict, event: dict, output: Path, cache: Path,
     if not ffmpeg:
         raise FileNotFoundError("ffmpeg not found; install it with: brew install ffmpeg")
     if narrate and not voice.available():
-        print("No narration: it needs the macOS `say` command", file=sys.stderr)
+        print("No narration: set PIPER_MODEL, or use macOS (see voice.py)", file=sys.stderr)
         narrate = False
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as folder:

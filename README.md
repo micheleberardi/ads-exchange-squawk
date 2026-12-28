@@ -42,7 +42,7 @@ For supported aircraft type codes, the renderer looks for a representative model
 
 `scripts/update-server.sh`, run on the server, tests the new version from GitHub in a temporary
 folder and changes nothing; with `--apply` it also saves the delivery log and switches to it. Cron
-and `.env` are left alone. Narrated reels need macOS: elsewhere reels are silent and need `ffmpeg`.
+and `.env` are left alone. Reels need `ffmpeg`, and Piper for the narration.
 
 ## Images and data
 
@@ -77,8 +77,9 @@ python history.py --publish-instagram --as-reels --only RUK31TD       # a flight
 
 Aircraft that never moved are skipped. A reel and the live card of the same event count as separate posts. Reels carry a synthetic
 narration (`--silent` turns it off), labelled on screen and in the caption and declared to
-Instagram as AI-generated. The default voice is a macOS system voice (`REEL_VOICE` picks another):
-check that its licence allows public use before publishing. The aircraft moves only along
+Instagram as AI-generated. Set `PIPER_MODEL` in `.env` to use a free [Piper](https://github.com/OHF-Voice/piper1-gpl)
+voice such as `en_US-norman-medium` (public-domain recordings; needs `piper-tts`). Without it, a macOS
+system voice is used, which as far as we know is licensed for personal use only. The aircraft moves only along
 received positions, and the path turns to the alert colour while the code was on. Try the look
 with `python reel.py --demo data/reels/demo.mp4`, a made-up flight labelled DEMO.
 

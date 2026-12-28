@@ -318,6 +318,26 @@ class Reel(unittest.TestCase):
         self.assertEqual(image.size, (1080, 1920))
         self.assertEqual(scene.position(event["path_times"][-1])[1:], scene.points[-1])
 
+    def test_text_stays_clear_of_the_instagram_buttons(self):
+        aircraft, event = reel.demo_flight()
+        aircraft.update(_airline="A Very Long Airline Name That Goes On And On International",
+                        _place={"en": "Westmorland and Furness, England, United Kingdom"})
+        drawn, original = [], ImageDraw.ImageDraw.text
+
+        def record(draw, xy, text, *args, **kwargs):
+            drawn.append((text, draw.textbbox(xy, text, font=kwargs["font"])))
+            return original(draw, xy, text, *args, **kwargs)
+
+        blank = lambda _l, _t, _z, width, height, *_: Image.new("RGB", (width, height))
+        for code in squawk.CODES:
+            with mock.patch.object(reel, "street_map", blank), mock.patch.object(ImageDraw.ImageDraw, "text", record):
+                reel.Scene(aircraft, {**event, "code": code}, Path("unused"), None, narrated=True)
+        self.assertGreater(len(drawn), 30)
+        for text, (left, top, right, bottom) in drawn:
+            self.assertGreaterEqual(left, reel.MARGIN, text)
+            self.assertLessEqual(right, reel.RIGHT if bottom > 1150 else reel.SAFE_RIGHT, text)
+            self.assertTrue(reel.SAFE_TOP <= top and bottom <= reel.SAFE_BOTTOM, text)
+
     def test_event_without_path_stays_still(self):
         event = {"code": "7600", "start": 0, "end": 60, "lat": 41.2, "lon": 14.1}
         scene, _image = self.frame(event, 5)
@@ -351,6 +371,18 @@ class OperatorAndModel(unittest.TestCase):
 
 
 class Narration(unittest.TestCase):
+    def test_piper_is_used_when_configured_and_never_swapped_for_another_voice(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(voice.shutil, "which", lambda _n: "/bin/x"):
+            model = Path(tmp) / "norman.onnx"
+            with mock.patch.dict(os.environ, {"PIPER_MODEL": str(model), "PIPER_PYTHON": "/opt/py"}):
+                self.assertFalse(voice.available())
+                model.touch()
+                Path(f"{model}.json").touch()
+                self.assertTrue(voice.available())
+                self.assertEqual(voice.speech_command(Path("w"), Path("o"))[:5], ["/opt/py", "-m", "piper_tts", "-m", str(model)])
+            with mock.patch.dict(os.environ, {"PIPER_MODEL": ""}):
+                self.assertEqual(voice.speech_command(Path("w"), Path("o"))[0], "say")
+
     def test_a_stuck_voice_command_is_retried_then_reported(self):
         stuck = subprocess.TimeoutExpired("say", 20)
         with mock.patch.object(voice.subprocess, "run", side_effect=[stuck, None]) as run:

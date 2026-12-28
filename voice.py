@@ -2,7 +2,11 @@
 
 It narrates the received data in the third person. It never speaks as the crew and never
 says things like "mayday": on a real flight that would pass for a genuine recording.
-Uses the macOS `say` command and ffmpeg, nothing online.
+Works offline with ffmpeg and one of two voices:
+- Piper, on any system: set PIPER_MODEL to a voice file (.onnx, with its .onnx.json beside it),
+  and PIPER_PYTHON if Piper is installed in a Python other than this one. Check each voice's
+  licence; en_US-norman-medium is trained on public-domain recordings.
+- otherwise the macOS `say` command, whose voices are licensed for personal use only.
 """
 from __future__ import annotations
 
@@ -11,11 +15,12 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 
 from map_image import ascii_text
 
-VOICE = os.getenv("REEL_VOICE", "Daniel")
-WORDS_PER_MINUTE = 210
+WORDS_PER_MINUTE = 210     # for `say`
+PIPER_PACE = "0.88"        # below 1 is faster
 LABEL = "Synthetic narration, not a cockpit or radio recording"
 DIGITS = "zero one two three four five six seven eight nine".split()
 NATO = dict(zip("ABCDEFGHIJKLMNOPQRSTUVWXYZ", (
@@ -35,6 +40,7 @@ def say_model(name: str) -> str:
     def number(match):
         n = match.group()
         return f"{DIGITS[int(n[0])]} hundred" if re.fullmatch(r"[1-9]00", n) else " ".join(DIGITS[int(c)] for c in n)
+    name = re.sub(r"\bIII\b", "three", re.sub(r"\bII\b", "two", re.sub(r"\bIV\b", "four", name)))
     return re.sub(r"\s+", " ", re.sub(r"\d+", lambda m: f" {number(m)} ", name).replace("-", " ")).strip()
 
 
@@ -62,7 +68,21 @@ def script(aircraft: dict, event: dict) -> str:
 
 
 def available() -> bool:
-    return bool(shutil.which("say") and shutil.which("ffmpeg") and shutil.which("ffprobe"))
+    if not (shutil.which("ffmpeg") and shutil.which("ffprobe")):
+        return False
+    model = os.getenv("PIPER_MODEL")
+    if model:  # chosen on purpose: if it is missing, stay silent instead of using another voice
+        return Path(model).is_file() and Path(model + ".json").is_file()
+    return bool(shutil.which("say"))
+
+
+def speech_command(words: Path, output: Path) -> list[str]:
+    model = os.getenv("PIPER_MODEL")
+    if model:
+        return [os.getenv("PIPER_PYTHON") or sys.executable, "-m", "piper_tts", "-m", model, "-i", str(words),
+                "-f", str(output), "--length-scale", PIPER_PACE, "--sentence-silence", "0.18"]
+    return ["say", "-v", os.getenv("REEL_VOICE", "Daniel"), "-r", str(WORDS_PER_MINUTE),
+            "-f", str(words), "-o", str(output)]
 
 
 def seconds(audio: Path) -> float:
@@ -71,10 +91,10 @@ def seconds(audio: Path) -> float:
 
 
 def _speak(command: list[str], attempts: int = 3) -> None:
-    """Run `say`, which normally takes a second or two but sometimes hangs for good."""
+    """Run the voice program; `say` normally takes a second or two but sometimes hangs for good."""
     for attempt in range(1, attempts + 1):
         try:
-            subprocess.run(command, check=True, capture_output=True, timeout=20)
+            subprocess.run(command, check=True, capture_output=True, timeout=30)
             return
         except subprocess.TimeoutExpired:
             if attempt == attempts:
@@ -83,9 +103,10 @@ def _speak(command: list[str], attempts: int = 3) -> None:
 
 def record(text: str, folder: Path) -> Path:
     """WAV of `text` as heard on an aircraft radio, with the key click before and after."""
-    words, dry, radio = folder / "words.txt", folder / "dry.aiff", folder / "radio.wav"
+    words, radio = folder / "words.txt", folder / "radio.wav"
+    dry = folder / ("dry.wav" if os.getenv("PIPER_MODEL") else "dry.aiff")
     words.write_text(text)
-    _speak(["say", "-v", VOICE, "-r", str(WORDS_PER_MINUTE), "-f", str(words), "-o", str(dry)])
+    _speak(speech_command(words, dry))
     length = seconds(dry)
     total = length + 0.5
     # Narrow band, hard compression and a little distortion; hiss only while the radio is "open".
