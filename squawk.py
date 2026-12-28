@@ -135,6 +135,13 @@ def x_message(aircraft: dict, code: str, now: datetime) -> str:
     return message
 
 
+def aircraft_hashtags(aircraft: dict) -> str:
+    """Model and address of the aircraft, both ICAO codes: " #B738 #4CA9C2" (a tag needs a letter)."""
+    codes = [str(aircraft.get(key) or "").strip().upper() for key in ("t", "hex")]
+    return "".join(f" #{code}" for code in codes
+                   if code.isascii() and code.isalnum() and not code.isdigit())
+
+
 def facebook_message(aircraft: dict, code: str, now: datetime) -> str:
     """English caption used for Facebook and Instagram."""
     meaning = CODES[code][0]
@@ -174,7 +181,7 @@ def facebook_message(aircraft: dict, code: str, now: datetime) -> str:
     photo = aircraft.get("_photo") or {}
     if photo.get("source"):
         lines.append(f"Model photo: {photo['artist']} · {photo['license']} · {photo['source']}")
-    lines += ["", f"#SquawkRadar #Squawk{code} #Aviation #ADSB"]
+    lines += ["", f"#SquawkRadar #Squawk{code} #Aviation #ADSB{aircraft_hashtags(aircraft)}"]
     return "\n".join(lines)
 
 

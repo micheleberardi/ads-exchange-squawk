@@ -294,6 +294,12 @@ class Text(unittest.TestCase):
             self.assertIn(squawk.DISCLAIMER, squawk.facebook_message(plane(code), code, NOW))
             self.assertIn("unconfirmed", squawk.x_message(plane(code), code, NOW))
 
+    def test_caption_ends_with_the_aircraft_hashtags(self):
+        for changes, tags in (({"t": "B738", "hex": "4ca9c2"}, "#ADSB #B738 #4CA9C2"),
+                              ({"t": None, "hex": "400123"}, "#ADSB"), ({"t": "", "hex": "~2a1b"}, "#ADSB")):
+            text = squawk.facebook_message(plane(**changes), "7700", NOW)
+            self.assertTrue(text.endswith(tags), text[-60:])
+
 
 class Card(unittest.TestCase):
     def test_all_text_stays_inside_the_card(self):
