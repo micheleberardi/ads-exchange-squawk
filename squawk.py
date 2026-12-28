@@ -136,8 +136,9 @@ def x_message(aircraft: dict, code: str, now: datetime) -> str:
 
 
 def aircraft_hashtags(aircraft: dict) -> str:
-    """Model and address of the aircraft, both ICAO codes: " #B738 #4CA9C2" (a tag needs a letter)."""
-    codes = [str(aircraft.get(key) or "").strip().upper() for key in ("t", "hex")]
+    """ICAO model, registration and ICAO address: " #B738 #EIDCL #4CA9C2".
+    A tag needs a letter and takes no hyphen (EI-DCL)."""
+    codes = [str(aircraft.get(key) or "").strip().upper().replace("-", "") for key in ("t", "r", "hex")]
     return "".join(f" #{code}" for code in codes
                    if code.isascii() and code.isalnum() and not code.isdigit())
 
