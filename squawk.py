@@ -111,23 +111,46 @@ def aircraft_identity(aircraft: dict) -> str:
     return field(aircraft.get("flight")) or field(aircraft.get("r")) or str(aircraft["hex"]).upper()
 
 
+X_ICONS = {"7500": "⚠️", "7600": "📻", "7700": "🚨"}
+
+
+def x_length(text: str) -> int:
+    """Length as X counts it: emoji and symbols such as → count twice."""
+    return sum(1 if ord(c) <= 4351 or 8192 <= ord(c) <= 8205 or 8208 <= ord(c) <= 8223 else 2 for c in text)
+
+
 def x_message(aircraft: dict, code: str, now: datetime, note: str = "") -> str:
     """Caption for X. No link: X charges a post with a link about 13 times as much."""
-    place = (aircraft.get("_place") or {}).get("en")
+    route = aircraft.get("_route") or {}
+    airline = route.get("airline") or aircraft.get("_airline")
+    ends = [(route.get(end) or {}).get("iata_code") for end in ("origin", "destination")]
+    place = (aircraft.get("_place") or {}).get("en") or ""
+    parts = place.split(", ")
+    place = ", ".join(parts[:-1] if len(parts) > 2 else parts)   # the country goes when the region is there
     minutes = aircraft.get("_duration_min")
-    required = [f"✈️ {aircraft_identity(aircraft)[:12]} · Squawk {code}: {CODES[code][0]}.",
-                f"{now:%d %b %Y, %H:%M} UTC. ADS-B signal; incident unconfirmed."]
+    who = " · ".join(str(x) for x in (aircraft_identity(aircraft)[:12], airline,
+                                      aircraft.get("_model_name") or field(aircraft.get("t"))) if x)
+    short = " · ".join(x for x in (aircraft_identity(aircraft)[:12], field(aircraft.get("t"))) if x)
     tags = f"#SquawkRadar #Squawk{code}{aircraft_hashtags(aircraft)}"
-    # The first extras to go when the text is too long are the last ones here.
-    extras = [note, f"Near {place}." if place else "", f"Code held for {minutes} min." if minutes else ""]
-    extras = [extra for extra in extras if extra]
-    while True:
-        message = "\n".join(required + extras + ["", tags])
-        if len(message) <= 280:
+
+    def compose(who: str, place: str, with_route: bool) -> str:
+        facts = [f"✈️ {who}",
+                 f"🧭 {' → '.join(ends)} (route unconfirmed)" if with_route and all(ends) else "",
+                 f"📍 Near {place}" if place else "",
+                 f"🕒 {now:%d %b %Y, %H:%M} UTC" + (f" · held {minutes} min" if minutes else "")]
+        return "\n\n".join([f"{X_ICONS[code]} SQUAWK {code} · {CODES[code][0].upper()}",
+                            "\n".join(fact for fact in facts if fact),
+                            "\n".join(line for line in ("Signal only, incident unconfirmed.", note) if line),
+                            tags])
+
+    # When the text is too long: first without the route, then the town alone, then short names.
+    town = parts[0]
+    for version in ((who, place, True), (who, place, False), (who, town, False), (short, place, False),
+                    (short, town, False), (short, "", False)):
+        message = compose(*version)
+        if x_length(message) <= 280:
             return message
-        if not extras:
-            raise ValueError("X post exceeds 280 characters")
-        extras.pop()
+    raise ValueError("X post exceeds 280 characters")
 
 
 def aircraft_hashtags(aircraft: dict) -> str:

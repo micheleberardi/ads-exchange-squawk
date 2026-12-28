@@ -364,7 +364,11 @@ def main() -> int:
     failed = False
     with closing(squawk.open_log(args.database)) as db:
         # Count this day's events already out, so hourly runs never go past --max-posts in total.
-        posted = sum(1 for e in ranked if any(already_sent(db, e, keys[p]) for p in platforms))
+        out = [any(already_sent(db, e, keys[p]) for p in platforms) for e in ranked]
+        posted = sum(out)
+        # Events not out anywhere first: one that a single platform keeps refusing (X without
+        # credit, say) is tried again after them, and never holds the others back.
+        ranked = [e for e, sent in zip(ranked, out) if not sent] + [e for e, sent in zip(ranked, out) if sent]
         this_run = 0
         for e in ranked:
             todo = [p for p in platforms if not already_sent(db, e, keys[p])]
@@ -393,8 +397,7 @@ def main() -> int:
             if "x" in todo:
                 note = ""
                 if args.as_reels:   # both are also written on the video
-                    note = "3D illustration, synthetic narration." if "cover_ms" in options and narrated else (
-                        "3D illustration." if "cover_ms" in options else "Synthetic narration." if narrated else "")
+                    note = " · ".join(["3D illustration"] * ("cover_ms" in options) + ["Synthetic voice"] * narrated)
                 x_text = squawk.x_message(aircraft, e["code"], when, note)
             if args.dry_run:
                 print(f"\nDRY RUN, not published. {media} -> {', '.join(keys[p] for p in todo)}\n{message}\n"

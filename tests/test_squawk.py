@@ -222,13 +222,14 @@ class ReelPublishing(unittest.TestCase):
 
 
 class ReelRun(unittest.TestCase):
-    def run_history(self, *options, expected=0, **changes):
+    def run_history(self, *options, expected=0, more=(), publish_x=None, **changes):
         """history.main() on one saved event, with rendering and Meta replaced."""
         self.posts, out = [], io.StringIO()
         aircraft, event = reel.demo_flight()
         event = {**event, "flight": "DEMO123", "t": "B738", **changes}
         (self.data / "history").mkdir(exist_ok=True)
-        (self.data / "history" / "2026-12-27.json").write_text(json.dumps([event]))
+        (self.data / "history" / "2026-12-27.json").write_text(
+            json.dumps([event, *({**event, **other} for other in more)]))
         self.options = []
         post = lambda kind: lambda *args, **kwargs: (self.posts.append((kind, args[0])), self.options.append(kwargs)) and "id"
         argv = ["history.py", "--date", "2026-12-27", "--database", str(self.data / "sent.sqlite3"), *options]
@@ -240,9 +241,24 @@ class ReelRun(unittest.TestCase):
                 mock.patch.object(voice, "available", lambda: True), \
                 mock.patch.multiple(squawk, configured=lambda _p: True, publish_instagram=post("card"),
                                     publish_facebook=post("card"), publish_instagram_reel=post("reel"),
-                                    publish_facebook_reel=post("reel")):
+                                    publish_facebook_reel=post("reel"), publish_x=publish_x or post("x")):
             self.assertEqual(history.main(), expected)
         return out.getvalue()
+
+    def test_a_platform_that_refuses_does_not_hold_the_other_events_back(self):
+        refuse = mock.Mock(side_effect=RuntimeError("402 credits depleted"))
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
+            self.data = Path(tmp)
+            flags = ("--publish-instagram", "--publish-x", "--as-reels")
+            two = {"more": [{"hex": "bbbbbb", "flight": "SECOND"}]}
+            for _ in range(2):
+                self.run_history(*flags, expected=1, publish_x=refuse, **two)
+                self.assertEqual([kind for kind, _ in self.posts], ["reel"])   # a new event each run
+            for _ in range(2):   # credit is back: the two missing X posts only
+                self.run_history(*flags, **two)
+                self.assertEqual([kind for kind, _ in self.posts], ["x"])
+            self.run_history(*flags, **two)
+            self.assertEqual(self.posts, [])
 
     def test_dry_run_then_reel_once_then_card_separately(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -296,15 +312,15 @@ class Text(unittest.TestCase):
 
     def test_x_caption_fits_and_has_no_link(self):
         far = plane(t="B738", r="EI-DCL", hex="4ca9c2", _duration_min=12, _place={"en": "A" * 200})
-        near = {**far, "_place": {"en": "Shannon, Ireland"}}
+        near = {**far, "_place": {"en": "Shannon, County Clare, Ireland"}}
         for code in squawk.CODES:
             for aircraft in (far, near):
-                text = squawk.x_message(aircraft, code, NOW, "3D illustration, synthetic narration.")
-                self.assertLessEqual(len(text), 280)
+                text = squawk.x_message(aircraft, code, NOW, "3D illustration · Synthetic voice")
+                self.assertLessEqual(squawk.x_length(text), 280)
                 self.assertNotIn("http", text)
-                self.assertIn("synthetic narration", text)
+                self.assertIn("Synthetic voice", text)
                 self.assertTrue(text.endswith("#B738 #EIDCL #4CA9C2"), text)
-            self.assertIn("Near Shannon", text)
+            self.assertIn("Near Shannon, County Clare\n", text)
 
     def test_x_uploads_a_reel_as_video(self):
         keys = {k: "test" for k in ("X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_TOKEN_SECRET")}
