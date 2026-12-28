@@ -17,7 +17,11 @@ import shutil
 import subprocess
 import sys
 
+from dotenv import load_dotenv
+
 from map_image import ascii_text
+
+load_dotenv()
 
 WORDS_PER_MINUTE = 210     # for `say`
 PIPER_PACE = "0.88"        # below 1 is faster

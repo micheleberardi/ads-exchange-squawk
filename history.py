@@ -320,7 +320,11 @@ def main() -> int:
             print(f"{args.only} is not among the events of {day}", file=sys.stderr)
             return 2
     if args.as_reels:
-        ranked = [e for e in ranked if km_flown(e) >= MIN_REEL_KM]
+        # Without times a reel cannot show when the code was on; such a scan is from an older version.
+        if any(not e.get("path_times") for e in ranked):
+            print(f"The saved scan of {day} is too old for reels; --rescan makes a new one", file=sys.stderr)
+        ranked = [e for e in ranked if e.get("path_times") and km_flown(e) >= MIN_REEL_KM]
+        ranked.sort(key=km_flown, reverse=True)  # the longest flights make the best videos
     print(f"{day}: {len(events)} emergency squawk events")
     for e in events:
         when = datetime.fromtimestamp(e["start"], timezone.utc)

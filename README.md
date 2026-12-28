@@ -77,7 +77,8 @@ python history.py --publish-instagram --as-reels --only RUK31TD       # a flight
 
 Aircraft that never moved are skipped. A reel and the live card of the same event count as separate posts. Reels carry a synthetic
 narration (`--silent` turns it off), labelled on screen and in the caption and declared to
-Instagram as AI-generated. Set `PIPER_MODEL` in `.env` to use a free [Piper](https://github.com/OHF-Voice/piper1-gpl)
+Instagram as AI-generated. `sh scripts/install-voice.sh` installs the voice below and sets it in `.env`; on a server install
+`ffmpeg` and `python3-venv` first. Set `PIPER_MODEL` by hand to use another free [Piper](https://github.com/OHF-Voice/piper1-gpl)
 voice such as `en_US-norman-medium` (public-domain recordings; needs `piper-tts`). Without it, a macOS
 system voice is used, which as far as we know is licensed for personal use only. The aircraft moves only along
 received positions, and the path turns to the alert colour while the code was on. Try the look

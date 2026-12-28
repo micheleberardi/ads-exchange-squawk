@@ -262,6 +262,8 @@ class ReelRun(unittest.TestCase):
             flags = ("--publish-instagram", "--as-reels")
             self.run_history(*flags, path=[(44.1, -123.2)] * 5, path_times=[1, 2, 3, 4, 5])
             self.assertEqual(self.posts, [])
+            self.run_history(*flags, path_times=[])  # scanned by a version without times
+            self.assertEqual(self.posts, [])
             self.run_history(*flags, "--only", "OTHER1", expected=2)
             self.assertEqual(self.posts, [])
             self.run_history(*flags, "--only", "demo123")
