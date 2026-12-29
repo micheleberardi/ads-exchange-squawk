@@ -2,9 +2,13 @@
 
 JETS in .env lists them as "name:ICAO hex", separated by commas; the list stays there, out of the code.
 history.py keeps their points while it reads the day's archive, so a flight is told the day after it ended.
+
+    python jets.py --test               # sends one invented flight to Slack
+    python jets.py --date 2026-12-22    # prints that day's flights (about 4 GB to read); sends nothing
 """
 from __future__ import annotations
 
+import argparse
 import csv
 from datetime import date, datetime, timedelta, timezone
 import json
@@ -13,6 +17,7 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import tempfile
 from zoneinfo import ZoneInfo
 
 import requests
@@ -154,3 +159,46 @@ def report(folder: Path, day: date, db: sqlite3.Connection, session: requests.Se
             db.commit()
         else:
             return
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    what = parser.add_mutually_exclusive_group(required=True)
+    what.add_argument("--test", action="store_true", help="send one invented flight to Slack")
+    what.add_argument("--date", type=date.fromisoformat, help="print the flights of this UTC day, send nothing")
+    args = parser.parse_args()
+    import history   # it reads .env
+    session = requests.Session()
+    if args.test:
+        if not slack.configured():
+            print("SLACK_WEBHOOK_URL is not in .env")
+            return 2
+        start = datetime(2026, 1, 1, 15, tzinfo=timezone.utc).timestamp()
+        flight = [[start + 60 * n, 37.7213 - 3.7788 * n / 60, -122.2208 + 3.8127 * n / 60, 500 if n in (0, 60) else 35000]
+                  for n in range(61)]
+        sent = slack.send("🧪 *PROVA, volo inventato*\n" + text("Prova", "000000", {"r": "N000XX"}, flight), session)
+        print("Sent: look at the Slack channel" if sent else "Not sent")
+        return 0 if sent else 1
+    names = watched()
+    if not names:
+        print("JETS in .env is empty")
+        return 2
+    urls = history.release_links(args.date, session)
+    if not urls:
+        print(f"No archive for {args.date}")
+        return 1
+    found = dict.fromkeys(names)
+    history.scan(urls, session, 60, found)
+    with tempfile.TemporaryDirectory() as folder:
+        save({code: day for code, day in found.items() if day}, Path(folder), args.date)
+        done = finished(Path(folder), args.date)
+    for code, aircraft, flight in done:
+        print(text(names[code], code, aircraft, flight) + "\n")
+    for code, name in names.items():
+        if code not in {c for c, _, _ in done}:
+            print(f"{name} ({code}): no finished flight on {args.date}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
