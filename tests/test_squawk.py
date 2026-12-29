@@ -21,6 +21,7 @@ import history
 import map_image
 import reel
 import reel3d
+import slack
 import squawk
 import voice
 from flight_route import airline_name
@@ -35,6 +36,9 @@ ROUTE = {"origin": {"iata_code": "FCO", "latitude": 41.8, "longitude": 12.25},
 def plane(code="7700", **extra):
     return {"hex": "4bf26b", "squawk": code, "flight": "TST123", "r": "TC-ABC", "t": "B738",
             "lat": 41.2, "lon": 14.1, "alt_baro": 36000, "gs": 447.2, "track": 120.0, **extra}
+
+
+os.environ.pop("SLACK_WEBHOOK_URL", None)    # on the server it is real: no test may write to the channel
 
 
 class LiveRun(unittest.TestCase):
@@ -127,6 +131,17 @@ class LiveRun(unittest.TestCase):
         self.assertNotIn("SECRET_TOKEN_1", self.err.getvalue())
         self.run_live([[plane()], [plane()]])
         self.assertEqual(len(self.posted), 1)
+
+
+    def test_7500_goes_to_slack_once_and_nowhere_else(self):
+        sent = []
+        with mock.patch.dict(os.environ, SLACK_WEBHOOK_URL="https://slack.invalid/x"), \
+                mock.patch.object(slack, "send", lambda text, _s: sent.append(text) or len(sent) > 1):
+            for _ in range(4):   # Slack refuses the first message, so it is tried again
+                self.run_live([[plane("7500")]])
+                self.assertEqual(self.posted, [])
+        self.assertEqual(len(sent), 2)
+        self.assertIn("non pubblicato", sent[1])
 
 
 class Meta(unittest.TestCase):
@@ -259,6 +274,32 @@ class ReelRun(unittest.TestCase):
                 self.assertEqual([kind for kind, _ in self.posts], ["x"])
             self.run_history(*flags, **two)
             self.assertEqual(self.posts, [])
+
+    def test_7500_is_reviewed_on_slack_and_waits_24_hours(self):
+        sent, now = [], datetime.now(timezone.utc).timestamp()
+        flags = ("--publish-instagram", "--as-reels")
+        _, event = reel.demo_flight()
+        ago = lambda hours: {"code": "7500", "start": now - hours * 3600 - 300, "end": now - hours * 3600}
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, SLACK_WEBHOOK_URL="https://slack.invalid/x"), \
+                mock.patch.object(slack, "send", lambda text, _s: not sent.append(text)):
+            self.data = Path(tmp)
+            for _ in range(2):
+                self.run_history(*flags, **ago(23))
+            self.assertEqual((len(sent), self.posts), (1, []))
+            self.assertIn(f"--only {event['hex']} --allow-7500", sent[0])
+            only = ("--only", event["hex"], "--allow-7500")
+            self.assertIn("less than 24 hours ago", self.run_history(*flags, *only, **ago(23)))
+            self.assertEqual(self.posts, [])
+            self.run_history(*flags, *only, **ago(25))
+            self.assertEqual([kind for kind, _ in self.posts], ["reel"])
+        self.assertEqual(len(sent), 1)
+
+    def test_slack_never_shows_its_address(self):
+        session = mock.Mock(post=mock.Mock(side_effect=requests.ConnectionError("https://slack.invalid/SECRET")))
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, SLACK_WEBHOOK_URL="https://slack.invalid/SECRET"), contextlib.redirect_stdout(out):
+            self.assertFalse(slack.send("text", session))
+        self.assertNotIn("SECRET", out.getvalue())
 
     def test_dry_run_then_reel_once_then_card_separately(self):
         with tempfile.TemporaryDirectory() as tmp:

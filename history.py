@@ -30,6 +30,7 @@ import time
 
 import requests
 
+import slack
 import squawk
 import voice
 
@@ -277,6 +278,23 @@ def make_reel(aircraft: dict, event: dict, data_dir: Path, session: requests.Ses
             {"synthetic": True, "cover_ms": reel3d.COVER_MS})
 
 
+def review_7500(events: list[dict], day: date, db: sqlite3.Connection, data_dir: Path, session: requests.Session) -> None:
+    """Every 7500 of the day goes to the Slack channel once, with how long it lasted and how to publish it."""
+    for e in events:
+        if e["code"] != "7500" or not slack.configured() or already_sent(db, e, "slack-archive"):
+            continue
+        try:
+            text = slack.archive_text(as_aircraft(e, data_dir, session), e, day.isoformat())
+        except (requests.RequestException, ValueError) as exc:
+            print(f"7500 of {e['hex']} not sent to Slack: {type(exc).__name__}", file=sys.stderr)
+            continue
+        if slack.send(text, session):
+            print(f"Sent {e['hex']} squawk 7500 to Slack for review")
+            db.execute("INSERT OR REPLACE INTO sent VALUES (?, ?, ?, ?)", (e["hex"], e["code"], "slack-archive",
+                       datetime.fromtimestamp(e["start"], timezone.utc).isoformat()))
+            db.commit()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--date", help="UTC day to process, YYYY-MM-DD (default: yesterday)")
@@ -363,6 +381,8 @@ def main() -> int:
 
     failed = False
     with closing(squawk.open_log(args.database)) as db:
+        if not (args.allow_7500 or args.dry_run or args.only):
+            review_7500(events, day, db, data_dir, session)
         # Count this day's events already out, so hourly runs never go past --max-posts in total.
         out = [any(already_sent(db, e, keys[p]) for p in platforms) for e in ranked]
         posted = sum(out)
@@ -377,6 +397,9 @@ def main() -> int:
             if e["code"] == "7500" and not args.allow_7500:
                 print(f"Held for review (7500 is not published automatically): {e['hex']} "
                       f"{e.get('r') or ''} {(e.get('flight') or '').strip()}  - rerun with --allow-7500 to post it")
+                continue
+            if e["code"] == "7500" and not args.dry_run and slack.too_early(e, datetime.now(timezone.utc)):
+                print(f"Not published: {e['hex']} squawked 7500 less than 24 hours ago")
                 continue
             if posted >= args.max_posts or this_run >= args.per_run:
                 break

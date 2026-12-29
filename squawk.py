@@ -534,6 +534,24 @@ def add_details(aircraft: dict, database: Path, session: requests.Session) -> No
                                       database.parent / "route-cache.json", session)
 
 
+def review_7500(candidates: dict, db: sqlite3.Connection, database: Path, session: requests.Session, now: datetime) -> None:
+    """Every 7500 goes to the Slack channel once, for people to look at."""
+    import slack
+    for (icao, code), aircraft in candidates.items():
+        if code != "7500" or not slack.configured():
+            continue
+        if not recently_sent(db, icao, code, "slack", now):
+            try:
+                add_details(aircraft, database, session)
+            except (requests.RequestException, ValueError) as exc:
+                print(f"Details missing for {icao}: {type(exc).__name__}", file=sys.stderr)
+            if not slack.send(slack.live_text(aircraft, now), session):
+                continue
+            print(f"Sent {icao} squawk 7500 to Slack for review")
+            db.execute("INSERT OR REPLACE INTO sent VALUES (?, ?, ?, ?)", (icao, code, "slack", now.isoformat()))
+        mark_seen(db, icao, code, "slack", now)
+
+
 def run(platforms: list[str], database: Path, map_preview: bool = False, allow_7500: bool = False) -> int:
     for platform in platforms:
         if not configured(platform):
@@ -580,6 +598,8 @@ def run(platforms: list[str], database: Path, map_preview: bool = False, allow_7
                           f"{aircraft_identity(aircraft)} on {platform} - rerun with --allow-7500 to post it")
                 else:
                     todo.setdefault((icao, code), []).append(platform)
+        if not allow_7500:
+            review_7500(candidates, db, database, session, now)
         if not todo:
             return 0
         # A code dialled in by mistake is usually gone within a minute: look again before posting.
