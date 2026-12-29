@@ -27,6 +27,7 @@ API_BASE = "https://api.adsb.lol"
 DISCLAIMER = "Transponder signal only. It does not confirm an incident."
 GROUND_TYPES = {"TWR", "GND", "GRND", "SERV", "EMER"}  # fixed transmitters and vehicles
 CONFIRM_SECONDS = 60          # a code must still be there after this long to be published
+REUSE_SECONDS = 1800          # a live video is made again only after this long
 REPEAT_SECONDS = 12 * 3600    # same aircraft and code: a new alert only after this long without it
 
 
@@ -474,6 +475,46 @@ def render_image(aircraft: dict, code: str, now: datetime, database: Path, sessi
         return capture_globe(icao, code, database.parent / "maps" / f"{icao}-{code}-globe.png")
 
 
+def live_reel(aircraft: dict, code: str, now: datetime, database: Path, session: requests.Session) -> tuple:
+    """Video with the 3D scenes for an alert that is on now: (file, caption, X note, Instagram options)."""
+    from history import make_reel, x_note
+    from photo_commons import model_name
+    import voice
+    aircraft["_model_name"] = model_name(aircraft.get("t"), aircraft.get("desc"))
+    event = {"hex": aircraft["hex"], "code": code, "start": now.timestamp(), "end": now.timestamp(),
+             "lat": aircraft["lat"], "lon": aircraft["lon"], "live": True}
+    output = database.parent / "reels" / "live" / f"{aircraft['hex']}-{code}.mp4"
+    # When one platform refuses the post, the next runs try again with the same video.
+    made = output.with_suffix(".json")
+    if output.is_file() and made.is_file() and time.time() - made.stat().st_mtime < REUSE_SECONDS:
+        return output, *json.loads(made.read_text())
+    narrated = voice.available()
+    video, message, options = make_reel(aircraft, event, database.parent, session, narrated, True, output)
+    made.write_text(json.dumps([message, x_note(options, narrated), options]))
+    return video, message, x_note(options, narrated), options
+
+
+def live_post(aircraft: dict, code: str, now: datetime, database: Path, session: requests.Session, cards: bool) -> tuple:
+    """What to publish for an alert: the video, or the still card if asked or if the video cannot be made."""
+    if not cards:
+        try:
+            return live_reel(aircraft, code, now, database, session)
+        except Exception as exc:  # the alert matters more than the video
+            print(f"No video for {aircraft['hex']}, using the card: {redact(exc)}", file=sys.stderr)
+    image = render_image(aircraft, code, now, database, session)
+    return image, facebook_message(aircraft, code, now), "", {}
+
+
+def publish(platform: str, media: Path, message: str, x_text: str, session: requests.Session, options: dict) -> str:
+    """Post a card, or an .mp4 as a reel; returns the id of the post."""
+    if platform == "x":
+        return publish_x(x_text, media)
+    if media.suffix == ".mp4":
+        return (publish_facebook_reel(message, media, session) if platform == "facebook"
+                else publish_instagram_reel(message, media, session, **options))
+    return (publish_facebook if platform == "facebook" else publish_instagram)(message, media, session)
+
+
 def airborne(aircraft: dict) -> bool:
     """False for fixed transmitters, vehicles and aircraft standing or taxiing on the ground."""
     if str(aircraft.get("t") or "").strip().upper() in GROUND_TYPES:
@@ -552,7 +593,8 @@ def review_7500(candidates: dict, db: sqlite3.Connection, database: Path, sessio
         mark_seen(db, icao, code, "slack", now)
 
 
-def run(platforms: list[str], database: Path, map_preview: bool = False, allow_7500: bool = False) -> int:
+def run(platforms: list[str], database: Path, map_preview: bool = False, allow_7500: bool = False,
+        cards: bool = False) -> int:
     for platform in platforms:
         if not configured(platform):
             print(f"Missing {platform} credentials", file=sys.stderr)
@@ -615,21 +657,21 @@ def run(platforms: list[str], database: Path, map_preview: bool = False, allow_7
             if aircraft is None:
                 print(f"Not published: {icao} stopped transmitting {code} within {CONFIRM_SECONDS}s")
                 continue
-            add_details(aircraft, database, session)
+            try:
+                add_details(aircraft, database, session)
+                media, message, note, options = live_post(aircraft, code, now, database, session, cards)
+                x_text = x_message(aircraft, code, now, note) if "x" in pending else ""
+            except Exception as exc:  # keep going with the other alerts
+                failed = True
+                print(f"Preparing {icao} squawk {code} failed: {redact(exc)}", file=sys.stderr)
+                continue
             for platform in pending:
                 try:
-                    image = render_image(aircraft, code, now, database, session)
-                    if platform == "facebook":
-                        post_id = publish_facebook(facebook_message(aircraft, code, now), image, session)
-                        print(f"Published {icao} squawk {code} to Facebook: {post_id}")
-                    elif platform == "instagram":
-                        media_id = publish_instagram(facebook_message(aircraft, code, now), image, session)
-                        print(f"Published {icao} squawk {code} to Instagram: {media_id}")
-                    else:
-                        post_id = publish_x(x_message(aircraft, code, now), image)
-                        print(f"Published {icao} squawk {code} to X: {post_id}")
-                    db.execute("INSERT OR REPLACE INTO sent VALUES (?, ?, ?, ?)",
-                               (icao, code, platform, now.isoformat()))
+                    post_id = publish(platform, media, message, x_text, session, options)
+                    print(f"Published {icao} squawk {code} to {platform}: {post_id}")
+                    # A video also counts as the reel of this event, so history.py does not post another one.
+                    for key in [platform] + [f"{platform}-reel"] * (media.suffix == ".mp4"):
+                        db.execute("INSERT OR REPLACE INTO sent VALUES (?, ?, ?, ?)", (icao, code, key, now.isoformat()))
                     mark_seen(db, icao, code, platform, now)
                 except Exception as exc:
                     failed = True
@@ -645,6 +687,7 @@ def main() -> int:
     parser.add_argument("--publish-facebook", action="store_true", help="Publish to the Facebook Page")
     parser.add_argument("--publish-instagram", action="store_true", help="Publish to the linked Instagram account")
     parser.add_argument("--map-preview", action="store_true", help="Save images for current alerts")
+    parser.add_argument("--cards", action="store_true", help="publish still cards instead of videos with the 3D scenes")
     parser.add_argument("--allow-7500", action="store_true",
                         help="also publish 7500 (hijack) alerts; by default they are only listed for review")
     parser.add_argument("--check-meta", action="store_true",
@@ -658,7 +701,7 @@ def main() -> int:
         return check_x()
     platforms = ((["x"] if args.publish else []) + (["facebook"] if args.publish_facebook else [])
                  + (["instagram"] if args.publish_instagram else []))
-    return run(platforms, args.database, args.map_preview, args.allow_7500)
+    return run(platforms, args.database, args.map_preview, args.allow_7500, args.cards)
 
 
 if __name__ == "__main__":

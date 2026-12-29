@@ -136,7 +136,8 @@ class Scene:
         draw.text((MARGIN, y + 6), f"{when:%d %b %Y, %H:%M} UTC", fill=MUTED, font=medium(26))
         second, draw = self._layer()
         place = (a.get("_place") or {}).get("en")
-        text = f"Code first seen near {ascii_text(place)}" if place else f"Code first seen at {a['lat']:.2f}, {a['lon']:.2f}"
+        seen = "Code seen" if self.event.get("live") else "Code first seen"   # live: it may have been on before
+        text = f"{seen} near {ascii_text(place)}" if place else f"{seen} at {a['lat']:.2f}, {a['lon']:.2f}"
         text, f = fit(draw, text, medium, 26, limit, 20)
         draw.text((MARGIN, 1346), text, fill=TEXT, font=f)
         third, draw = self._layer()

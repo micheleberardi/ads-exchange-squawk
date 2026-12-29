@@ -60,7 +60,7 @@ def script(aircraft: dict, event: dict) -> str:
     place = (aircraft.get("_place") or {}).get("en")
     if place:
         # Town and region are enough when spoken; the country is on screen.
-        lines.append(f"First seen near {', '.join(ascii_text(place).split(', ')[:2])}")
+        lines.append(f"{'Seen' if event.get('live') else 'First seen'} near {', '.join(ascii_text(place).split(', ')[:2])}")
     altitude = aircraft.get("alt_baro")
     if isinstance(altitude, (int, float)) and altitude > 0:
         lines.append(f"Altitude {round(altitude, -2):,.0f} feet")

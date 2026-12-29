@@ -49,7 +49,7 @@ class LiveRun(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.database = Path(self.tmp.name) / "data" / "sent.sqlite3"
 
-    def run_live(self, checks, publish=None, **options):
+    def run_live(self, checks, publish=None, video=None, **options):
         self.posted, self.out, self.err = [], io.StringIO(), io.StringIO()
         checks = iter(checks)
         current = {}
@@ -62,13 +62,18 @@ class LiveRun(unittest.TestCase):
         def sleep(_seconds):
             current["all"] = False  # the next fetch belongs to the confirmation check
 
-        def post(message, _image, _session):
+        def post(message, media, _session):
             self.posted.append(message)
+            self.media.append(media.name)
             return "post-1"
+
+        self.media = []
+        reel_made = lambda *a: (Path("reel.mp4"), "caption", "", {})
 
         with mock.patch.multiple(squawk, fetch_aircraft=fetch, configured=lambda _p: True,
                                  add_details=lambda *a: None, render_image=lambda *a: Path("card.png"),
-                                 publish_facebook=publish or post), \
+                                 live_reel=video or reel_made, publish_facebook=publish or post,
+                                 publish_facebook_reel=publish or post), \
                 mock.patch.object(squawk.time, "sleep", sleep), \
                 contextlib.redirect_stdout(self.out), contextlib.redirect_stderr(self.err):
             return squawk.run(["facebook"], self.database, **options)
@@ -85,6 +90,40 @@ class LiveRun(unittest.TestCase):
         self.assertEqual(len(self.posted), 1)
         self.run_live([[plane()]])
         self.assertEqual(self.posted, [])
+
+    def sent_keys(self):
+        with contextlib.closing(squawk.open_log(self.database)) as db:
+            return {key for (key,) in db.execute("SELECT platform FROM sent")}
+
+    def test_live_alert_is_a_video_and_counts_as_the_reel_of_the_event(self):
+        self.run_live([[plane()], [plane()]])
+        self.assertEqual((self.media, self.sent_keys()), (["reel.mp4"], {"facebook", "facebook-reel"}))
+
+    def test_live_alert_uses_the_card_when_the_video_fails_or_is_not_wanted(self):
+        broken = mock.Mock(side_effect=RuntimeError("ffmpeg failed"))
+        self.assertEqual(self.run_live([[plane()], [plane()]], video=broken), 0)
+        self.assertEqual((self.media, self.sent_keys()), (["card.png"], {"facebook"}))
+        self.assertIn("using the card", self.err.getvalue())
+        self.run_live([[plane(hex="aaaaaa")], [plane(hex="aaaaaa")]], cards=True)
+        self.assertEqual(self.media, ["card.png"])
+
+    def test_live_video_is_made_once_and_says_what_it_is(self):
+        made = []
+        def render(_aircraft, event, _clips, output, *_rest):
+            made.append(event)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.touch()
+            return output
+        clips = self.database.parent / "scene3d"
+        clips.mkdir(parents=True)
+        for name in ("airliner", "cockpit737-7700"):
+            (clips / f"{name}.mp4").touch()
+        with mock.patch.object(reel3d, "render_reel", render), mock.patch.object(voice, "available", lambda: True):
+            first, again = (squawk.live_reel(plane(t="E145"), "7700", NOW, self.database, None) for _ in range(2))
+        self.assertEqual((len(made), first), (1, again))
+        self.assertTrue(made[0]["live"])
+        self.assertIn(reel3d.LABEL_3D, first[1])
+        self.assertEqual(first[2], "3D illustration · Synthetic voice")
 
     def test_code_gone_after_a_minute_is_not_posted(self):
         self.assertEqual(self.run_live([[plane()], []]), 0)

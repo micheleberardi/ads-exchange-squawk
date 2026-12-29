@@ -264,11 +264,11 @@ def reel_caption(aircraft: dict, event: dict, narrated: bool) -> str:
 
 
 def make_reel(aircraft: dict, event: dict, data_dir: Path, session: requests.Session, narrated: bool,
-              in_3d: bool) -> tuple[Path, str, dict]:
+              in_3d: bool, output: Path | None = None) -> tuple[Path, str, dict]:
     """The video, its caption, and the options for publishing it on Instagram."""
     import reel
     import reel3d
-    output, cache = reel_path(event, data_dir), data_dir / "tile-cache"
+    output, cache = output or reel_path(event, data_dir), data_dir / "tile-cache"
     message = reel_caption(aircraft, event, narrated)
     clips = reel3d.scenes(aircraft, event["code"], data_dir / "scene3d") if in_3d else None
     if not clips:
@@ -276,6 +276,11 @@ def make_reel(aircraft: dict, event: dict, data_dir: Path, session: requests.Ses
     message = message.replace(squawk.DISCLAIMER, f"{squawk.DISCLAIMER}\n{reel3d.LABEL_3D}. {clips['credit']}.")
     return (reel3d.render_reel(aircraft, event, clips, output, cache, session, narrated), message,
             {"synthetic": True, "cover_ms": reel3d.COVER_MS})
+
+
+def x_note(options: dict, narrated: bool) -> str:
+    """What a reel is made with, for the short text on X; both are also written on the video."""
+    return " · ".join(["3D illustration"] * ("cover_ms" in options) + ["Synthetic voice"] * narrated)
 
 
 def review_7500(events: list[dict], day: date, db: sqlite3.Connection, data_dir: Path, session: requests.Session) -> None:
@@ -418,9 +423,7 @@ def main() -> int:
                 continue
             x_text = ""
             if "x" in todo:
-                note = ""
-                if args.as_reels:   # both are also written on the video
-                    note = " · ".join(["3D illustration"] * ("cover_ms" in options) + ["Synthetic voice"] * narrated)
+                note = x_note(options, narrated) if args.as_reels else ""
                 x_text = squawk.x_message(aircraft, e["code"], when, note)
             if args.dry_run:
                 print(f"\nDRY RUN, not published. {media} -> {', '.join(keys[p] for p in todo)}\n{message}\n"
@@ -429,16 +432,7 @@ def main() -> int:
                 continue
             for platform in todo:
                 try:
-                    if platform == "x":
-                        result = squawk.publish_x(x_text, media)
-                    elif args.as_reels and platform == "facebook":
-                        result = squawk.publish_facebook_reel(message, media, session)
-                    elif args.as_reels:
-                        result = squawk.publish_instagram_reel(message, media, session, **options)
-                    elif platform == "facebook":
-                        result = squawk.publish_facebook(message, media, session)
-                    else:
-                        result = squawk.publish_instagram(message, media, session)
+                    result = squawk.publish(platform, media, message, x_text, session, options if args.as_reels else {})
                     print(f"Published {e['hex']} {e.get('r') or '?'} {e['code']} to {keys[platform]}: {result}")
                     db.execute("INSERT OR REPLACE INTO sent VALUES (?, ?, ?, ?)",
                                (e["hex"], e["code"], keys[platform], when.isoformat()))
