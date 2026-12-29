@@ -19,9 +19,9 @@ import urllib3.util.connection as urllib3_connection
 load_dotenv()
 
 CODES = {
-    "7500": ("possible unlawful interference", "possibile interferenza illecita"),
-    "7600": ("radio communication failure", "guasto alle comunicazioni radio"),
-    "7700": ("general emergency", "emergenza generale"),
+    "7500": "possible unlawful interference",
+    "7600": "radio communication failure",
+    "7700": "general emergency",
 }
 API_BASE = "https://api.adsb.lol"
 DISCLAIMER = "Transponder signal only. It does not confirm an incident."
@@ -141,7 +141,7 @@ def x_message(aircraft: dict, code: str, now: datetime, note: str = "") -> str:
                  f"🧭 {' → '.join(ends)} (route unconfirmed)" if with_route and all(ends) else "",
                  f"📍 Near {place}" if place else "",
                  f"🕒 {now:%d %b %Y, %H:%M} UTC" + (f" · held {minutes} min" if minutes else "")]
-        return "\n\n".join([f"{X_ICONS[code]} SQUAWK {code} · {CODES[code][0].upper()}",
+        return "\n\n".join([f"{X_ICONS[code]} SQUAWK {code} · {CODES[code].upper()}",
                             "\n".join(fact for fact in facts if fact),
                             "\n".join(line for line in ("Signal only, incident unconfirmed.", note) if line),
                             tags])
@@ -166,7 +166,7 @@ def aircraft_hashtags(aircraft: dict) -> str:
 
 def facebook_message(aircraft: dict, code: str, now: datetime) -> str:
     """English caption used for Facebook and Instagram."""
-    meaning = CODES[code][0]
+    meaning = CODES[code]
     flight = aircraft_identity(aircraft)
     icao = str(aircraft["hex"]).upper()
     raw_altitude = aircraft.get("alt_baro")

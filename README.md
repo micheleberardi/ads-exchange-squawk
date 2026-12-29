@@ -1,6 +1,6 @@
 # Squawk Radar
 
-Every ten minutes the program checks adsb.lol for aircraft transmitting emergency squawk codes 7500, 7600, or 7700. A post includes a map and available flight details, in English first and Italian second. Transponder data does not confirm an incident.
+Every ten minutes the program checks adsb.lol for aircraft transmitting emergency squawk codes 7500, 7600, or 7700. A post includes a map and available flight details, in English. Transponder data does not confirm an incident.
 
 ## Setup
 

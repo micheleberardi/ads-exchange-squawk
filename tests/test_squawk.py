@@ -195,7 +195,7 @@ class LiveRun(unittest.TestCase):
                 self.run_live([[plane("7500")]])
                 self.assertEqual(self.posted, [])
         self.assertEqual(len(sent), 2)
-        self.assertIn("non pubblicato", sent[1])
+        self.assertIn("not published", sent[1])
 
 
 class Meta(unittest.TestCase):
@@ -652,7 +652,7 @@ class Jets(unittest.TestCase):
                 jets.report(Path(tmp), day, db, None)
             self.assertEqual(send.call_count, 2)
             message = send.call_args.args[0]
-            for piece in ("Tizio &lt;!here&gt;", "(OAK)", "(LAX)", "1 h 00 min", "28/12/2026 07:00 → 08:00"):
+            for piece in ("Tizio &lt;!here&gt;", "(OAK)", "(LAX)", "1 h 00 min", "Dec 28, 2026 07:00 → 08:00"):
                 self.assertIn(piece, message)
             jets.save(keep(two[29:]), Path(tmp), day + timedelta(days=1))
             jets.report(Path(tmp), day + timedelta(days=1), db, None)

@@ -36,7 +36,7 @@ def _label(address: dict) -> str | None:
     return ", ".join(unique) or None
 
 
-def _lookup(lat: float, lon: float, language: str, session: requests.Session) -> str | None:
+def _lookup(lat: float, lon: float, session: requests.Session) -> str | None:
     global _last_request
     wait = 1.1 - (time.monotonic() - _last_request)
     if wait > 0:
@@ -45,7 +45,7 @@ def _lookup(lat: float, lon: float, language: str, session: requests.Session) ->
     response = session.get(
         NOMINATIM_URL,
         params={"lat": f"{lat:.4f}", "lon": f"{lon:.4f}", "format": "jsonv2",
-                "zoom": 10, "addressdetails": 1, "accept-language": language},
+                "zoom": 10, "addressdetails": 1, "accept-language": "en"},
         headers={"User-Agent": USER_AGENT}, timeout=15,
     )
     response.raise_for_status()
@@ -57,7 +57,7 @@ def _lookup(lat: float, lon: float, language: str, session: requests.Session) ->
 
 def place_name(lat: object, lon: object, cache_file: Path,
                session: requests.Session | None = None) -> dict | None:
-    """Return {"en": ..., "it": ...} for the area below lat/lon, or None."""
+    """Return {"en": ...} for the area below lat/lon, or None."""
     if not isinstance(lat, (int, float)) or not isinstance(lon, (int, float)):
         return None
     key = f"{lat:.2f},{lon:.2f}"  # ~1 km grid
@@ -71,11 +71,10 @@ def place_name(lat: object, lon: object, cache_file: Path,
         return cache[key]
     session = session or requests.Session()
     try:
-        english = _lookup(lat, lon, "en", session)
-        italian = _lookup(lat, lon, "it", session) if english else None
+        english = _lookup(lat, lon, session)
     except (requests.RequestException, ValueError):
         return None  # do not cache failures; try again next cycle
-    result = {"en": english, "it": italian or english} if english else None
+    result = {"en": english} if english else None
     cache[key] = result
     cache_file.parent.mkdir(parents=True, exist_ok=True)
     cache_file.write_text(json.dumps(cache, ensure_ascii=False, indent=0))

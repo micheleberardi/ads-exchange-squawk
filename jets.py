@@ -96,18 +96,18 @@ def text(name: str, code: str, aircraft: dict, flight: list[list]) -> str:
     km = sum(_km(*a[1:3], *b[1:3]) for a, b in zip(flight, flight[1:]))
     origin, destination = airport(first), airport(last)
     plain = slack._plain
-    arrival = f"{end:%H:%M}" if end.date() == start.date() else f"{end:%d/%m %H:%M}"
-    partial = "" if origin and destination else " _(solo il tratto ricevuto)_"
+    arrival = f"{end:%H:%M}" if end.date() == start.date() else f"{end:%b %d %H:%M}"
+    partial = "" if origin and destination else " _(only the part received)_"
     model = " · ".join(plain(aircraft[k]) for k in ("r", "desc") if aircraft.get(k))
     return "\n".join([
-        f"✈️ *Volo finito: jet di {plain(name)}* (privato, non pubblicato)",
-        f"• *Aereo:* {model or code.upper()}",
-        f"• *Da:* {plain(origin or 'partenza non vista')}",
-        f"• *A:* {plain(destination or 'arrivo non visto')}",
-        f"• *Quando:* {start:%d/%m/%Y %H:%M} → {arrival}, ora di New York",
-        f"• *Durata:* {minutes // 60} h {minutes % 60:02d} min, " + f"{km:,.0f} km".replace(",", ".") + partial,
-        f"• *Traccia:* https://globe.adsb.lol/?icao={code}&amp;showTrace={datetime.fromtimestamp(first[0], timezone.utc):%Y-%m-%d}",
-        "_Non sappiamo chi c'era a bordo._"])
+        f"✈️ *Flight finished: {plain(name)}'s jet* (private, not published)",
+        f"• *Aircraft:* {model or code.upper()}",
+        f"• *From:* {plain(origin or 'departure not seen')}",
+        f"• *To:* {plain(destination or 'arrival not seen')}",
+        f"• *When:* {start:%b %d, %Y %H:%M} → {arrival}, New York time",
+        f"• *Duration:* {minutes // 60} h {minutes % 60:02d} min, " + f"{km:,.0f} km" + partial,
+        f"• *Track:* https://globe.adsb.lol/?icao={code}&amp;showTrace={datetime.fromtimestamp(first[0], timezone.utc):%Y-%m-%d}",
+        "_We don't know who was on board._"])
 
 
 def path(folder: Path, day: date) -> Path:
@@ -176,7 +176,7 @@ def main() -> int:
         start = datetime(2026, 1, 1, 15, tzinfo=timezone.utc).timestamp()
         flight = [[start + 60 * n, 37.7213 - 3.7788 * n / 60, -122.2208 + 3.8127 * n / 60, 500 if n in (0, 60) else 35000]
                   for n in range(61)]
-        sent = slack.send("🧪 *PROVA, volo inventato*\n" + text("Prova", "000000", {"r": "N000XX"}, flight), session)
+        sent = slack.send("🧪 *TEST, invented flight*\n" + text("Test", "000000", {"r": "N000XX"}, flight), session)
         print("Sent: look at the Slack channel" if sent else "Not sent")
         return 0 if sent else 1
     names = watched()
