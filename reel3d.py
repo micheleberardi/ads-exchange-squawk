@@ -1,4 +1,4 @@
-"""Reel with a 3D opening: the card as cover, an airliner, its empty cockpit, then the real map.
+"""Reel with a 3D opening: the full-screen map as cover, an airliner, its empty cockpit, then the real map.
 
 The 3D clips are made once with Blender (see scripts/scene3d) and reused for every flight, so
 this file only needs ffmpeg. They are illustrations and are labelled as such: no airline
@@ -7,7 +7,6 @@ the two models get the usual reel.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from pathlib import Path
 import re
 import shutil
@@ -15,15 +14,15 @@ import subprocess
 import tempfile
 
 import requests
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter
+from PIL import Image, ImageDraw
 
 import reel
 import voice
-from map_image import MUTED, NAVY, TEXT, fit, medium, render_map
+from map_image import MUTED, NAVY, TEXT, fit, medium
 from reel import FPS, HEIGHT, MARGIN, WIDTH, ease
 
 LABEL_3D = "3D illustration, not real footage"
-COVER_MS = 1000                              # for Instagram: a moment when the card is on screen
+COVER_MS = 1000                              # for Instagram: a moment when the first map is on screen
 # Type codes -> (what is shown, exterior clip, cockpit clip, credit)
 MODELS_3D = (
     (r"B73[0-9]|B3[789]M|A19N|A2[01]N|A31[89]|A32[01]|A33\d|A35[9K]|BCS[13]|B7[5678]\d|B78X|B77[LW]|E1[79]\d|E75[LS]|E29[05]",
@@ -74,13 +73,8 @@ class MapScene(reel.Scene):
 
 
 class Scene3D:
-    def __init__(self, card: Path, clips: dict, tail: MapScene):
+    def __init__(self, clips: dict, tail: MapScene):
         self.tail, self.plane, self.cockpit = tail, Clip(clips["plane"]), Clip(clips["cockpit"])
-        art = Image.open(card).convert("RGB")
-        back = ImageEnhance.Brightness(art.resize((round(HEIGHT * art.width / art.height), HEIGHT))).enhance(0.35)
-        left = (back.width - WIDTH) // 2
-        self.back = back.crop((left, 0, left + WIDTH, HEIGHT)).filter(ImageFilter.GaussianBlur(40))
-        self.card = art
         shade = Image.new("L", (1, HEIGHT))
         for y in range(HEIGHT):  # darker behind the words, clear in the middle
             shade.putpixel((0, y), round(255 * max(0.72 * (1 - ease((y - 330) / 230)), 0.88 * ease((y - 980) / 260))))
@@ -96,16 +90,8 @@ class Scene3D:
             draw.text((MARGIN, 1510), voice.LABEL, fill=MUTED, font=medium(20))
 
     def _cover(self, t: float) -> Image.Image:
-        frame = self.back.copy()
-        w = round(800 * (1 + 0.05 * ease(t / COVER)))
-        h = round(w * self.card.height / self.card.width)
-        x, y = (WIDTH - w) // 2, 800 - h // 2
-        mask = Image.new("L", (w, h), 0)
-        ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), 28, fill=255)
-        frame.paste(self.card.resize((w, h), Image.Resampling.LANCZOS), (x, y), mask)
-        if self.tail.narrated:
-            ImageDraw.Draw(frame).text((MARGIN, 1510), voice.LABEL, fill=MUTED, font=medium(20))
-        return frame
+        """The map as it is at the end: the whole flight, with every figure. The header stays put when the 3D comes in."""
+        return self.tail.frame(self.tail.fly_end + t)
 
     def _3d(self, image: Image.Image) -> Image.Image:
         frame = image.copy()
@@ -157,13 +143,10 @@ def render_reel(aircraft: dict, event: dict, clips: dict, output: Path, cache: P
     voice_at = 0.4 if (aircraft.get("_route") or {}).get("airline") or aircraft.get("_airline") else 1.8
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as folder:
-        # No model photo on the cover: it often shows the colours of another airline.
-        card = render_map({**aircraft, "_photo": None}, event["code"], datetime.fromtimestamp(event["start"], timezone.utc),
-                          Path(folder) / "card.png", cache, session, trace=[tuple(p) for p in event.get("path") or []])
         spoken = voice.record(voice.script(aircraft, event), Path(folder)) if narrated else None
         seconds = max(MAP_AT + MAP_SECONDS, voice_at + voice.seconds(spoken) + 0.8 if spoken else 0)
         sound = soundtrack(spoken, voice_at, seconds, Path(folder) / "mix.wav")
-        scene = Scene3D(card, clips, MapScene(aircraft, event, cache, session, seconds - MAP_AT, narrated))
+        scene = Scene3D(clips, MapScene(aircraft, event, cache, session, seconds - MAP_AT, narrated))
         try:
             reel._encode(scene, round(FPS * seconds), ["-i", str(sound)], output, shutil.which("ffmpeg"))
         finally:

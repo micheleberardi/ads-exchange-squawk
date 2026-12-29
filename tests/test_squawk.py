@@ -408,7 +408,7 @@ class Reel(unittest.TestCase):
             self.assertLessEqual(right, reel.RIGHT if bottom > 1150 else reel.SAFE_RIGHT, text)
             self.assertTrue(reel.SAFE_TOP <= top and bottom <= reel.SAFE_BOTTOM, text)
 
-    def test_3d_reel_goes_from_card_to_plane_to_cockpit_to_map(self):
+    def test_3d_reel_goes_from_map_to_plane_to_cockpit_to_map(self):
         aircraft, event = reel.demo_flight()
         blank = lambda _l, _t, _z, width, height, *_: Image.new("RGB", (width, height))
         colours = {"plane": (200, 0, 0), "cockpit": (0, 200, 0)}
@@ -421,20 +421,19 @@ class Reel(unittest.TestCase):
                 assert 0 <= round(t, 6), t
                 return self.image
 
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(reel, "street_map", blank), \
-                mock.patch.object(reel3d, "Clip", Still):
-            card = Path(tmp) / "card.png"
-            Image.new("RGB", (1080, 1350), (0, 0, 200)).save(card)
+        with mock.patch.object(reel, "street_map", blank), mock.patch.object(reel3d, "Clip", Still):
             tail = reel3d.MapScene(aircraft, event, Path("unused"), None, 10, narrated=True)
-            scene = reel3d.Scene3D(card, {"plane": "plane", "cockpit": "cockpit", "shown": "Boeing 737-800",
-                                          "credit": "3D model"}, tail)
+            scene = reel3d.Scene3D({"plane": "plane", "cockpit": "cockpit", "shown": "Boeing 737-800",
+                                    "credit": "3D model"}, tail)
             middle = [scene.frame(t).getpixel((reel.WIDTH // 2, 800)) for t in (0.5, 4, 9)]
             for n in range(round(12 * reel.FPS)):  # every moment, blends included, has a picture
                 if n % 3 == 0:
                     scene.frame(n / reel.FPS)
-            last = scene.frame(21)
+            last, cover = scene.frame(21), scene.frame(reel3d.COVER_MS / 1000)
+            whole = tail.frame(tail.fly_end + reel3d.COVER_MS / 1000)
         self.assertEqual([max(range(3), key=pixel.__getitem__) for pixel in middle], [2, 0, 1])
         self.assertEqual(last.size, (reel.WIDTH, reel.HEIGHT))
+        self.assertEqual(cover.tobytes(), whole.tobytes())   # full screen, the whole flight and every figure
 
     def test_3d_clips_only_for_aircraft_that_look_like_them(self):
         with tempfile.TemporaryDirectory() as tmp:
