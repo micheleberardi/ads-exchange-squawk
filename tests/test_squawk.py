@@ -483,7 +483,7 @@ class Reel(unittest.TestCase):
             shown = {t: (reel3d.scenes({"t": t}, "7700", Path(tmp)) or {}).get("shown")
                      for t in ("B738", "A20N", "C172", "C150", "C17", "B744", "A388", "E145", "EC35", "SR20", None)}
             self.assertIsNone(reel3d.scenes({"t": "B738"}, "7600", Path(tmp)))  # clip not made yet
-        self.assertEqual({t for t, s in shown.items() if s == "Boeing 737-800"}, {"B738", "A20N"})
+        self.assertEqual({t for t, s in shown.items() if s == "Boeing 737-800"}, set(shown) - {"C172", "C150"})
         self.assertEqual({t for t, s in shown.items() if s == "Cessna 172"}, {"C172", "C150"})
 
     def test_event_without_path_stays_still(self):

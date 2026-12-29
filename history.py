@@ -306,7 +306,7 @@ def main() -> int:
     parser.add_argument("--as-reels", action="store_true",
                         help="with --publish-...: publish vertical videos instead of cards")
     parser.add_argument("--reels-3d", action="store_true",
-                        help="reels open with the 3D clips in data/scene3d, for the aircraft that have one")
+                        help="reels open with the 3D clips in data/scene3d")
     parser.add_argument("--silent", action="store_true", help="reels without narration")
     parser.add_argument("--dry-run", action="store_true",
                         help="with --publish-...: prepare the posts and show them, publish nothing")

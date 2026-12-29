@@ -23,12 +23,9 @@ from reel import FPS, HEIGHT, MARGIN, WIDTH, ease
 
 LABEL_3D = "3D illustration, not the real crew or footage"
 COVER_MS = 1000                              # for Instagram: a moment when the first map is on screen
-# Type codes -> (what is shown, exterior clip, cockpit clip, credit)
-MODELS_3D = (
-    (r"B73[0-9]|B3[789]M|A19N|A2[01]N|A31[89]|A32[01]|A33\d|A35[9K]|BCS[13]|B7[5678]\d|B78X|B77[LW]|E1[79]\d|E75[LS]|E29[05]",
-     "Boeing 737-800", "airliner", "cockpit737", "FlightGear 737-800YV"),
-    (r"C1[57][02]|C17[057R]|C72R|C18[0256]|C20[567]", "Cessna 172", "cessna", "cockpit172", "FlightGear c172p"),
-)
+# (what is shown, exterior clip, cockpit clip, credit)
+DEFAULT_3D = ("Boeing 737-800", "airliner", "cockpit737", "FlightGear 737-800YV")   # any aircraft without a model
+MODELS_3D = {r"C1[57][02]|C17[057R]|C72R|C18[0256]|C20[567]": ("Cessna 172", "cessna", "cockpit172", "FlightGear c172p")}
 BLEND = 0.35
 COVER, CLIP = 2.0, 5.0 - BLEND               # seconds of cover, and of each 5-second clip on its own
 MAP_AT = COVER + 2 * CLIP
@@ -37,13 +34,13 @@ KEYS_AT, ALERT_AT = (1.9, 2.2, 2.5, 2.8), 3.05   # as in scripts/scene3d/common.
 
 
 def scenes(aircraft: dict, code: str, clips: Path) -> dict | None:
-    """Clips that suit this aircraft and code, if there are any."""
-    for types, shown, outside, inside, credit in MODELS_3D:
-        if re.fullmatch(types, str(aircraft.get("t") or "").upper()):
-            found = {"plane": clips / f"{outside}.mp4", "cockpit": clips / f"{inside}-{code}.mp4"}
-            if all(path.is_file() for path in found.values()):
-                return {**found, "shown": shown, "credit": f"3D model: {credit} (GPL-2.0)"}
-    return None
+    """The clips for this aircraft and code; None only if they are not in the folder (there are none for 7500)."""
+    kind = str(aircraft.get("t") or "").upper()
+    shown, outside, inside, credit = next((m for types, m in MODELS_3D.items() if re.fullmatch(types, kind)), DEFAULT_3D)
+    found = {"plane": clips / f"{outside}.mp4", "cockpit": clips / f"{inside}-{code}.mp4"}
+    if not all(path.is_file() for path in found.values()):
+        return None
+    return {**found, "shown": shown, "credit": f"3D model: {credit} (GPL-2.0)"}
 
 
 class Clip:
