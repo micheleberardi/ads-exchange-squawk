@@ -76,7 +76,7 @@ class LiveRun(unittest.TestCase):
                                  publish_facebook_reel=publish or post), \
                 mock.patch.object(squawk.time, "sleep", sleep), \
                 contextlib.redirect_stdout(self.out), contextlib.redirect_stderr(self.err):
-            return squawk.run(["facebook"], self.database, **options)
+            return squawk.run(["facebook"], self.database, **{"min_minutes": 0, **options})
 
     def age_log(self, hours):
         with contextlib.closing(squawk.open_log(self.database)) as db, db:
@@ -90,6 +90,18 @@ class LiveRun(unittest.TestCase):
         self.assertEqual(len(self.posted), 1)
         self.run_live([[plane()]])
         self.assertEqual(self.posted, [])
+
+    def test_code_is_posted_only_after_five_minutes(self):
+        def seen_earlier(since, last):
+            ago = lambda m: (datetime.now(timezone.utc) - timedelta(minutes=m)).isoformat()
+            with contextlib.closing(squawk.open_log(self.database)) as db, db:
+                db.execute("UPDATE active SET since=?, last=?", (ago(since), ago(last)))
+        check = lambda: self.run_live([[plane()], [plane()]], min_minutes=squawk.MIN_MINUTES)
+        for since, last, posts in ((0, 0, 0), (4, 1, 0), (40, 30, 0), (6, 1, 1)):   # 40, 30: it was away for half an hour
+            if since:
+                seen_earlier(since, last)
+            check()
+            self.assertEqual(len(self.posted), posts, (since, last))
 
     def sent_keys(self):
         with contextlib.closing(squawk.open_log(self.database)) as db:
@@ -313,6 +325,17 @@ class ReelRun(unittest.TestCase):
                 self.assertEqual([kind for kind, _ in self.posts], ["x"])
             self.run_history(*flags, **two)
             self.assertEqual(self.posts, [])
+
+    def test_short_codes_are_not_published_unless_chosen(self):
+        now = datetime.now(timezone.utc).timestamp()
+        flags, short = ("--publish-instagram", "--as-reels"), {"start": now - 280, "end": now}
+        with tempfile.TemporaryDirectory() as tmp:
+            self.data = Path(tmp)
+            self.run_history(*flags, **short)
+            self.assertEqual(self.posts, [])
+            self.run_history(*flags, "--min-minutes", "3", "--dry-run", **short)
+            self.run_history(*flags, "--only", "DEMO123", **short)
+            self.assertEqual([kind for kind, _ in self.posts], ["reel"])
 
     def test_7500_is_reviewed_on_slack_and_waits_24_hours(self):
         sent, now = [], datetime.now(timezone.utc).timestamp()

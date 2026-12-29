@@ -26,7 +26,7 @@ python squawk.py --publish       # publish new alerts on X (when available)
 python -m unittest discover tests    # offline tests, nothing is published
 ```
 
-Before posting, the program waits 60 seconds and checks again: a code that has gone is not published. Fixed transmitters and aircraft on the ground are ignored. 7500 alerts are never posted by themselves. With `SLACK_WEBHOOK_URL` in `.env` each one goes to that Slack channel, first live and then from the archive with how long it lasted and the command that publishes it. `history.py --only HEX --allow-7500` posts one that proved real, no sooner than 24 hours after it ended.
+Before posting, the program waits 60 seconds and checks again: a code that has gone is not published. Only codes that stay on for at least 5 minutes are published, live and from the archive (`--min-minutes` changes it): shorter ones are mostly typing mistakes. Fixed transmitters and aircraft on the ground are ignored. 7500 alerts are never posted by themselves. With `SLACK_WEBHOOK_URL` in `.env` each one goes to that Slack channel, first live and then from the archive with how long it lasted and the command that publishes it. `history.py --only HEX --allow-7500` posts one that proved real, no sooner than 24 hours after it ended.
 
 `data/sent.sqlite3` records successful posts by aircraft, code, and platform to prevent reposting on each check. It is a delivery log, not an aircraft history. An alert is not repeated while the code stays active; the same aircraft and code can be posted again after 12 hours without it.
 

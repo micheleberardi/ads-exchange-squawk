@@ -322,6 +322,8 @@ def main() -> int:
     parser.add_argument("--allow-7500", action="store_true",
                         help="also publish 7500 (hijack) events; by default they are listed for review only")
     parser.add_argument("--min-seconds", type=int, default=60, help="shortest squawk worth keeping")
+    parser.add_argument("--min-minutes", type=float, default=squawk.MIN_MINUTES,
+                        help="publish only codes held at least this long; not used with --only (default: %(default)s)")
     parser.add_argument("--rescan", action="store_true", help="download again even if already scanned")
     parser.add_argument("--database", type=Path, default=Path("data/sent.sqlite3"))
     args = parser.parse_args()
@@ -361,6 +363,8 @@ def main() -> int:
         if not ranked:
             print(f"{args.only} is not among the events of {day}", file=sys.stderr)
             return 2
+    else:
+        ranked = [e for e in ranked if e["code"] == "7500" or e["end"] - e["start"] >= args.min_minutes * 60]
     if args.as_reels:
         # Without times a reel cannot show when the code was on; such a scan is from an older version.
         if any(not e.get("path_times") for e in ranked):

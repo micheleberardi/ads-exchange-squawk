@@ -27,6 +27,8 @@ API_BASE = "https://api.adsb.lol"
 DISCLAIMER = "Transponder signal only. It does not confirm an incident."
 GROUND_TYPES = {"TWR", "GND", "GRND", "SERV", "EMER"}  # fixed transmitters and vehicles
 CONFIRM_SECONDS = 60          # a code must still be there after this long to be published
+MIN_MINUTES = 5               # shorter codes are mostly typing mistakes: not published
+GAP_SECONDS = 15 * 60         # out of sight for longer than this, the count starts again
 REUSE_SECONDS = 1800          # a live video is made again only after this long
 REPEAT_SECONDS = 12 * 3600    # same aircraft and code: a new alert only after this long without it
 
@@ -551,6 +553,18 @@ def open_log(database: Path) -> sqlite3.Connection:
     return db
 
 
+def minutes_on(db: sqlite3.Connection, icao: str, code: str, now: datetime) -> float:
+    """Minutes since the checks first saw this code on this aircraft; notes that it is on now."""
+    db.execute("CREATE TABLE IF NOT EXISTS active (icao TEXT, code TEXT, since TEXT, last TEXT, PRIMARY KEY (icao, code))")
+    row = db.execute("SELECT since, last FROM active WHERE icao=? AND code=?", (icao, code)).fetchone()
+    since = now
+    if row and (now - datetime.fromisoformat(row[1])).total_seconds() <= GAP_SECONDS:
+        since = datetime.fromisoformat(row[0])
+    db.execute("INSERT OR REPLACE INTO active VALUES (?, ?, ?, ?)", (icao, code, since.isoformat(), now.isoformat()))
+    db.commit()
+    return (now - since).total_seconds() / 60
+
+
 def recently_sent(db: sqlite3.Connection, icao: str, code: str, platform: str, now: datetime) -> bool:
     """True if this alert is already out and the code has not been away for REPEAT_SECONDS."""
     rows = db.execute("SELECT sent_at FROM sent WHERE icao=? AND code=? AND platform=? UNION ALL "
@@ -594,7 +608,7 @@ def review_7500(candidates: dict, db: sqlite3.Connection, database: Path, sessio
 
 
 def run(platforms: list[str], database: Path, map_preview: bool = False, allow_7500: bool = False,
-        cards: bool = False) -> int:
+        cards: bool = False, min_minutes: float = MIN_MINUTES) -> int:
     for platform in platforms:
         if not configured(platform):
             print(f"Missing {platform} credentials", file=sys.stderr)
@@ -632,12 +646,15 @@ def run(platforms: list[str], database: Path, map_preview: bool = False, allow_7
     try:
         todo: dict[tuple[str, str], list[str]] = {}
         for (icao, code), aircraft in candidates.items():
+            minutes = minutes_on(db, icao, code, now)
             for platform in platforms:
                 if recently_sent(db, icao, code, platform, now):
                     mark_seen(db, icao, code, platform, now)
                 elif code == "7500" and not allow_7500:
                     print(f"Held for review (7500 is not published automatically): {icao} "
                           f"{aircraft_identity(aircraft)} on {platform} - rerun with --allow-7500 to post it")
+                elif minutes < min_minutes:
+                    print(f"Waiting: {icao} on {code} for {minutes:.0f} min, published on {platform} after {min_minutes:g}")
                 else:
                     todo.setdefault((icao, code), []).append(platform)
         if not allow_7500:
@@ -687,6 +704,8 @@ def main() -> int:
     parser.add_argument("--publish-facebook", action="store_true", help="Publish to the Facebook Page")
     parser.add_argument("--publish-instagram", action="store_true", help="Publish to the linked Instagram account")
     parser.add_argument("--map-preview", action="store_true", help="Save images for current alerts")
+    parser.add_argument("--min-minutes", type=float, default=MIN_MINUTES,
+                        help="publish only codes that stay on at least this long (default: %(default)s)")
     parser.add_argument("--cards", action="store_true", help="publish still cards instead of videos with the 3D scenes")
     parser.add_argument("--allow-7500", action="store_true",
                         help="also publish 7500 (hijack) alerts; by default they are only listed for review")
@@ -701,7 +720,7 @@ def main() -> int:
         return check_x()
     platforms = ((["x"] if args.publish else []) + (["facebook"] if args.publish_facebook else [])
                  + (["instagram"] if args.publish_instagram else []))
-    return run(platforms, args.database, args.map_preview, args.allow_7500, args.cards)
+    return run(platforms, args.database, args.map_preview, args.allow_7500, args.cards, args.min_minutes)
 
 
 if __name__ == "__main__":
