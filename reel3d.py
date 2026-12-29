@@ -1,8 +1,8 @@
-"""Reel with a 3D opening: the full-screen map as cover, an airliner, its empty cockpit, then the real map.
+"""Reel with a 3D opening: the full-screen map as cover, an airliner, its pilots and cockpit, then the real map.
 
 The 3D clips are made once with Blender (see scripts/scene3d) and reused for every flight, so
 this file only needs ffmpeg. They are illustrations and are labelled as such: no airline
-livery, no crew, nothing about what happened on board. Aircraft that look like neither of
+livery, generic pilots, nothing about what happened on board. Aircraft that look like neither of
 the two models get the usual reel.
 """
 from __future__ import annotations
@@ -21,7 +21,7 @@ import voice
 from map_image import MUTED, NAVY, TEXT, fit, medium
 from reel import FPS, HEIGHT, MARGIN, WIDTH, ease
 
-LABEL_3D = "3D illustration, not real footage"
+LABEL_3D = "3D illustration, not the real crew or footage"
 COVER_MS = 1000                              # for Instagram: a moment when the first map is on screen
 # Type codes -> (what is shown, exterior clip, cockpit clip, credit)
 MODELS_3D = (

@@ -86,16 +86,18 @@ with `python reel.py --demo data/reels/demo.mp4`, a made-up flight labelled DEMO
 
 ### Reels with 3D scenes
 
-With `--reels-3d` a reel opens with the full-screen map, then shows the aircraft in flight, its transponder and
-the map. The scenes are short clips made once with Blender (`sh scripts/scene3d/make.sh`, on a
+With `--reels-3d` a reel opens with the full-screen map, then shows the aircraft in flight, its pilots, the
+transponder and the map. The scenes are short clips made once with Blender (`sh scripts/scene3d/make.sh`, on a
 desktop computer) and kept in `data/scene3d`, which is part of this repository; the machine that
 makes the reels only needs `ffmpeg`. Only aircraft that look like one of the two models get them (twin-engine
 airliners with engines under the wings, high-wing Cessnas), and only if the clip for that code
 exists: every other flight gets the usual reel. The scenes are illustrations and say so on screen
-and in the caption: no airline livery, no crew, nothing about what happened on board.
+and in the caption: no airline livery, generic pilots who only sit at the controls,
+nothing about what happened on board.
 
 The 3D models are FlightGear's [737-800YV](https://github.com/YV3399/737-800YV) and
-[c172p](https://github.com/c172p-team/c172p), by their respective authors, under GPL-2.0. They are
+[c172p](https://github.com/c172p-team/c172p); the pilots are the figures in FlightGear's
+[fgdata](https://gitlab.com/flightgear/fgdata). All are by their respective authors, under GPL-2.0. They are
 downloaded by the script and are not part of this repository.
 
 Events already posted live within 12 hours are skipped. Cards from the archive show the flight path

@@ -1,8 +1,8 @@
-"""Empty 737-800 flight deck at dusk; the transponder shows an emergency code.
+"""737-800 flight deck at dusk with its two pilots; the transponder shows an emergency code.
 
 blender -b --python scripts/scene3d/cockpit737.py -- out=FOLDER textures=FOLDER code=7700
-No people: the received data says a code was sent, not what the crew did.
-Model: FlightGear 737-800YV (GPL-2.0).
+The pilots are generic and only look down: the received data says a code was sent, not what the crew did.
+Models: FlightGear 737-800YV and fgdata (GPL-2.0).
 """
 import os
 import sys
@@ -10,6 +10,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
 import flightgear
+import people
 
 args = arguments()
 code = args.get("code", "7700")
@@ -22,7 +23,8 @@ for f in (0, scene.frame_end + 1):
 deck = empty("Deck")
 deck.rotation_euler.z = -pi / 2                      # nose to +Y
 root = os.path.abspath(f"{MODELS}/b738")
-parts = flightgear.load(f"{root}/Models/cockpit.xml", root, deck, hide=("Off",))
+parts = flightgear.load(f"{root}/Models/cockpit.xml", root, deck, hide=("Off",), state={"sim/yokes-visible": 1})
+people.crew_737(deck, 0.55)
 screens = {"pfdScreen": "pfd", "ndScreen": "nav", "upperEICAS": "engine", "lowerEICAS": "system", "CDuscreen": "cdu"}
 for part in parts:
     for prefix, picture in screens.items():
@@ -50,17 +52,18 @@ atc.location, atc.parent = (-0.0160, 0.0062, 0.0004), face
 area("Dusk", (0, 0.9, 1.75), (0, -0.8, 0.8), 1.2, (1.0, 0.60, 0.40), 4)
 area("Dome", (0, -1.75, 1.60), (0, -0.7, 0.6), 0.4, (0.70, 0.80, 1.0), 4.0)
 area("Map", (0.22, -1.15, 1.30), (0, -1.15, 0.55), 0.12, (1.0, 0.90, 0.76), 0.9)
+area("Crew", (0, -2.35, 1.72), (0, -1.2, 0.95), 0.9, (0.86, 0.90, 1.0), 7)
 pulse([(area("RedA", (-0.30, -0.95, 1.05), (0, -1.2, 0.55), 0.25, (1, 0, 0), 0), 2.6),
        (area("RedB", (0, -1.7, 1.55), (0, -0.5, 0.8), 0.5, (1, 0, 0), 0), 6)], code)
 
 
 def pose(t):
-    """From behind the seats, forward and down to the transponder, then a slow push."""
-    k, slow = ease(t / 2.3), ease((t - 1.6) / 3.4)
-    where = between((0.0, -2.10, 1.33), (-0.0265, -1.335, 0.775 - 0.035 * slow), k)
-    where[2] += 0.05 * sin(pi * k)
-    return where, between((0, -0.45, 0.93), (-0.0265, -1.238, 0.553), ease(t / 2.0)), radians(0.5 * sin(t * 1.7))
+    """From behind the two pilots, between them and down to the transponder, then a slow push."""
+    k, slow = ease((t - 0.3) / 2.1), ease((t - 1.7) / 3.3)
+    where = between((0.0, -2.95, 1.36), (-0.0265, -1.335, 0.775 - 0.035 * slow), k)
+    where[2] += 0.10 * sin(pi * k)
+    return where, between((0, -0.45, 0.94), (-0.0265, -1.238, 0.553), ease((t - 0.2) / 2.0)), radians(0.5 * sin(t * 1.7))
 
 
-camera(pose, lens=27)
+camera(pose, lens=lambda t: 24 + 3 * ease((t - 0.6) / 1.6))
 render(args)

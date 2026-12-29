@@ -351,10 +351,10 @@ def approach(size, start, end, aim, height):
 
 
 def camera(pose, lens=35, near=0.02, shift=0.0):
-    """`pose(t)` gives (position, target, roll) for a time in seconds; one key per frame."""
+    """`pose(t)` gives (position, target, roll) for a time in seconds; one key per frame. `lens` may be a function too."""
     from mathutils import Vector
     data = bpy.data.cameras.new("Camera")
-    data.sensor_fit, data.sensor_height, data.lens = "VERTICAL", 36, lens
+    data.sensor_fit, data.sensor_height, data.lens = "VERTICAL", 36, 35 if callable(lens) else lens
     data.shift_y = shift
     data.clip_start, data.clip_end = near, 6000
     cam = bpy.data.objects.new("Camera", data)
@@ -366,6 +366,9 @@ def camera(pose, lens=35, near=0.02, shift=0.0):
     for f in range(scene.frame_start, scene.frame_end + 1):
         where, target, roll = pose(f / FPS)
         cam.location = where
+        if callable(lens):
+            data.lens = lens(f / FPS)
+            data.keyframe_insert("lens", frame=f)
         q = (Vector(target) - Vector(where)).to_track_quat("-Z", "Y")
         if roll:
             from mathutils import Quaternion

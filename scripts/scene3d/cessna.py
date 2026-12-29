@@ -1,4 +1,4 @@
-"""Cessna 172 above the clouds at dusk. Model: FlightGear c172p (GPL-2.0).
+"""Cessna 172 above the clouds at dusk. Models: FlightGear c172p and fgdata (GPL-2.0).
 
 blender -b --python scripts/scene3d/cessna.py -- out=FOLDER      (from the project folder)
 """
@@ -8,6 +8,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import *
 import flightgear
+import people
 
 args = arguments()
 scene = new_scene()
@@ -16,6 +17,7 @@ turn.rotation_euler.z, turn.parent = pi, craft
 root = os.path.abspath(f"{MODELS}/c172")
 parts = flightgear.load(f"{root}/Models/c172p.xml", root, turn, skip=("c172sp-panel", "chock"), state={"engines/active-engine/rpm": 2400},
                 hide=("Propeller",))
+people.pilot_172(turn, 99)
 glass = material("CabinGlass", (.012, .017, .024), rough=.05)     # instead of the simulator's green tint
 glass.surface_render_method = "BLENDED"
 shader(glass)["Alpha"].default_value = .62
