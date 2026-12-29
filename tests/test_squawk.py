@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import contextlib
-from datetime import datetime, timedelta, timezone
+from contextlib import closing
+from datetime import date, datetime, timedelta, timezone
 import io
 import json
 import os
@@ -18,6 +19,7 @@ from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import history
+import jets
 import map_image
 import reel
 import reel3d
@@ -38,6 +40,7 @@ def plane(code="7700", **extra):
             "lat": 41.2, "lon": 14.1, "alt_baro": 36000, "gs": 447.2, "track": 120.0, **extra}
 
 
+os.environ.pop("JETS", None)
 os.environ.pop("SLACK_WEBHOOK_URL", None)    # on the server it is real: no test may write to the channel
 
 
@@ -610,6 +613,55 @@ class Narration(unittest.TestCase):
         self.assertIn("active for 1 minute.", text)
         self.assertIn("Incident not confirmed", text)
         self.assertNotRegex(text.lower(), r"mayday|pan pan|\bwe\b|\bour\b")
+
+
+class Jets(unittest.TestCase):
+    """Private notes on finished flights: Slack only, once each."""
+    OAKLAND, LA = (37.7213, -122.2208, 9), (33.9425, -118.4081, 125)
+
+    def leg(self, start, a, b, minutes=60, feet=35000):
+        steps = minutes
+        return [[start + 60 * n, a[0] + (b[0] - a[0]) * n / steps, a[1] + (b[1] - a[1]) * n / steps,
+                 (a if n < 2 else b)[2] + 300 if n < 2 or n > steps - 2 else feet] for n in range(steps + 1)]
+
+    def test_flights_are_split_on_the_ground_not_over_the_ocean(self):
+        out, back = self.leg(0, self.OAKLAND, self.LA), self.leg(3 * 3600, self.LA, self.OAKLAND)
+        self.assertEqual(len(jets.flights(out + back)), 2)                       # hours without points at the airport
+        parked = [[3700, *self.LA[:2], "ground"]]
+        self.assertEqual(len(jets.flights(out + parked + self.leg(3900, self.LA, self.OAKLAND))), 2)
+        ocean = self.leg(0, self.OAKLAND, (21.32, -157.92, 13), 300)
+        self.assertEqual(len(jets.flights(ocean[:60] + ocean[200:])), 1)         # two hours of silence at cruise speed
+        self.assertEqual(jets.flights(out[:5]), [])
+        self.assertIn("(OAK)", jets.airport(out[0]))
+        self.assertIn("(LAX)", jets.airport(out[-1]))
+        self.assertIsNone(jets.airport(out[30]))
+
+    def test_each_finished_flight_goes_to_slack_once_and_over_midnight_whole(self):
+        day = date(2026, 12, 28)
+        noon = datetime(2026, 12, 28, 12, tzinfo=timezone.utc).timestamp()
+        one, two = self.leg(noon, self.OAKLAND, self.LA), self.leg(noon + 11.5 * 3600, self.LA, self.OAKLAND)
+        keep = lambda track: {"a835af": {"r": "N1", "desc": "GULFSTREAM", "points": track}}
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()), \
+                closing(squawk.open_log(Path(tmp) / "s.sqlite3")) as db, \
+                mock.patch.dict(os.environ, {"JETS": "Tizio <!here>:A835AF, sbagliato:zz", "SLACK_WEBHOOK_URL": "x"}), \
+                mock.patch.object(jets.slack, "send", return_value=False) as send:
+            jets.save(keep(one + two[:29]), Path(tmp), day)
+            jets.report(Path(tmp), day, db, None)                                # Slack refuses it: again later
+            send.return_value = True
+            for _ in range(2):
+                jets.report(Path(tmp), day, db, None)
+            self.assertEqual(send.call_count, 2)
+            message = send.call_args.args[0]
+            for piece in ("Tizio &lt;!here&gt;", "(OAK)", "(LAX)", "1 h 00 min", "28/12/2026 07:00 → 08:00"):
+                self.assertIn(piece, message)
+            jets.save(keep(two[29:]), Path(tmp), day + timedelta(days=1))
+            jets.report(Path(tmp), day + timedelta(days=1), db, None)
+            self.assertEqual(send.call_count, 3)
+            self.assertIn("1 h 00 min", send.call_args.args[0])
+
+    def test_nothing_without_a_list(self):
+        with mock.patch.dict(os.environ, {"JETS": ""}):
+            self.assertEqual(jets.watched(), {})
 
 
 class Episodes(unittest.TestCase):

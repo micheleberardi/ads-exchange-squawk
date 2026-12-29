@@ -30,6 +30,7 @@ import time
 
 import requests
 
+import jets
 import slack
 import squawk
 import voice
@@ -169,7 +170,8 @@ def episodes(trace_file: dict, min_seconds: int) -> list[dict]:
     return result
 
 
-def scan(urls: list[str], session: requests.Session, min_seconds: int) -> list[dict]:
+def scan(urls: list[str], session: requests.Session, min_seconds: int, watched: dict | None = None) -> list[dict]:
+    """The day's episodes. `watched` ({ICAO hex: None}) gets the points of those aircraft."""
     events, files, hits = [], 0, 0
     with tarfile.open(fileobj=ConcatStream(urls, session), mode="r|") as archive:
         for member in archive:
@@ -185,6 +187,12 @@ def scan(urls: list[str], session: requests.Session, min_seconds: int) -> list[d
                     raw = gzip.decompress(raw)
                 except OSError:
                     continue
+            code = member.name.rsplit("_", 1)[-1].split(".")[0].lower()
+            if watched is not None and code in watched:
+                try:
+                    watched[code] = jets.points(json.loads(raw))
+                except ValueError:
+                    pass
             if not SQUAWK_RE.search(raw):
                 continue  # most traces: no emergency code, skip without parsing
             try:
@@ -341,7 +349,10 @@ def main() -> int:
         if not urls:
             print(f"No archive published yet for {day}; try again later.")
             return 0
-        events = scan(urls, session, args.min_seconds)
+        watched = dict.fromkeys(jets.watched())
+        events = scan(urls, session, args.min_seconds, watched)
+        if watched:
+            jets.save({code: day_points for code, day_points in watched.items() if day_points}, data_dir, day)
         saved.parent.mkdir(parents=True, exist_ok=True)
         saved.write_text(json.dumps(events))
 
@@ -392,6 +403,10 @@ def main() -> int:
     with closing(squawk.open_log(args.database)) as db:
         if not (args.allow_7500 or args.dry_run or args.only):
             review_7500(events, day, db, data_dir, session)
+            try:
+                jets.report(data_dir, day, db, session)
+            except (OSError, ValueError, KeyError) as exc:   # the posts go out anyway
+                print(f"Finished flights not sent to Slack: {type(exc).__name__}", file=sys.stderr)
         # Count this day's events already out, so hourly runs never go past --max-posts in total.
         out = [any(already_sent(db, e, keys[p]) for p in platforms) for e in ranked]
         posted = sum(out)
