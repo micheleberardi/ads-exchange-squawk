@@ -247,7 +247,7 @@ def week_end(today: date) -> date:
 
 
 def week_events(folder: Path, last: date) -> tuple[list[dict], list[date]]:
-    """The week's 7700 and 7600 long enough to be published, and the days that are missing."""
+    """The week's squawks held long enough to be published, and the days that are missing."""
     import squawk
     events, missing = [], []
     for back in reversed(range(7)):
@@ -257,7 +257,7 @@ def week_events(folder: Path, last: date) -> tuple[list[dict], list[date]]:
             missing.append(day)
             continue
         events += [e for e in json.loads(file.read_text())
-                   if e["code"] in ("7700", "7600") and not e["hex"].startswith("0000")
+                   if e["code"] in squawk.CODES and not e["hex"].startswith("0000")
                    and e["end"] - e["start"] >= squawk.MIN_MINUTES * 60]
     return events, missing
 
@@ -269,13 +269,15 @@ def weekly(events: list[dict], last: date, folder: Path, session: requests.Sessi
     from reel import night
     first = last - timedelta(days=6)
     dates = f"{first:%d %b} - {last:%d %b %Y}"
-    counts = {code: sum(e["code"] == code for e in events) for code in ("7700", "7600")}
-    longest = max(events, key=lambda e: e["end"] - e["start"])
+    counts = {code: sum(e["code"] == code for e in events) for code in ("7700", "7600", "7500")}
+    # A 7500 is only counted, never named: most are typing mistakes, and each is reviewed before it is published.
+    named = [e for e in events if e["code"] != "7500"]
+    longest = max(named, key=lambda e: e["end"] - e["start"])
     who = (longest.get("flight") or longest.get("r") or longest["hex"]).strip().upper()
     model = model_name(longest.get("t"), longest.get("desc")) or longest.get("t") or ""
     held = duration(longest["end"] - longest["start"])
     # Days read by an older version do not say where the flights ended.
-    landed = sum(bool(e["ending"]) for e in events) if all("ending" in e for e in events) else 0
+    landed = sum(bool(e["ending"]) for e in named) if all("ending" in e for e in named) else 0
 
     card = Image.new("RGB", (WIDTH, HEIGHT), NAVY)
     top, height, zoom = 230, 600, 2
@@ -294,16 +296,17 @@ def weekly(events: list[dict], last: date, folder: Path, session: requests.Sessi
     draw.text((48, 164), dates, fill=MUTED, font=medium(34))
     draw.text((WIDTH - 16, top + height - 26), "© OpenStreetMap contributors  ·  Data: adsb.lol (ODbL)", fill=TEXT,
               font=medium(17), anchor="ra", stroke_width=2, stroke_fill=NAVY)
-    for x, code_ in ((48, "7700"), (560, "7600")):
+    for x, code_ in ((48, "7700"), (400, "7600"), (752, "7500")):
         name, color = CODE_STYLE[code_]
         draw.text((x, 850), str(counts[code_]), fill=color, font=bold(120))
         draw.text((x, 990), f"SQUAWK {code_}", fill=TEXT, font=mono(28))
-        draw.text((x, 1028), {"7700": "General emergency", "7600": "Radio failure"}[code_], fill=MUTED, font=medium(26))
+        draw.text((x, 1028), {"7700": "General emergency", "7600": "Radio failure",
+                               "7500": "Hijack code, unverified"}[code_], fill=MUTED, font=medium(26))
     draw.text((48, 1096), "LONGEST", fill=MUTED, font=mono(22))
     text, f = fit(draw, ascii_text("  ·  ".join(w for w in (who, model, held) if w)), bold, 40, WIDTH - 96, 24)
     draw.text((48, 1126), text, fill=CODE_STYLE[longest["code"]][1], font=f)
     if landed:
-        draw.text((48, 1200), f"{landed} of {len(events)} were then seen landing at an airport", fill=TEXT, font=medium(30))
+        draw.text((48, 1200), f"{landed} of these {len(named)} 7700 and 7600 were then seen landing at an airport", fill=TEXT, font=medium(30))
     note = "Codes held at least 5 minutes. Signals only, incidents unconfirmed."
     draw.text((48, HEIGHT - 60), note, fill=TEXT, font=medium(26))
     output = folder / "maps" / "weekly" / f"{last.isoformat()}.png"
@@ -311,10 +314,11 @@ def weekly(events: list[dict], last: date, folder: Path, session: requests.Sessi
     card.save(output)
 
     lines = [f"🚨 7700 general emergency: {counts['7700']}", f"📻 7600 radio failure: {counts['7600']}",
-             f"⏱️ Longest: {who}, {held}"] + [f"🛬 Seen landing: {landed} of {len(events)}"] * bool(landed)
+             f"⚠️ 7500 hijack code: {counts['7500']}" + (" (unverified, often a mistake)" if counts["7500"] else ""),
+             f"⏱️ Longest: {who}, {held}"] + [f"🛬 Seen landing: {landed} of {len(named)}"] * bool(landed)
     body = [f"📊 THE WEEK IN SQUAWKS\n{dates}", "\n".join(lines)]
-    return (output, "\n\n".join([*body, note, "Data: adsb.lol (ODbL)", "#SquawkRadar #Squawk7700 #Squawk7600 #Aviation #ADSB"]),
-            "\n\n".join([*body, "Signals only, incidents unconfirmed.", "#SquawkRadar #Squawk7700 #Squawk7600"]), {})
+    return (output, "\n\n".join([*body, note, "Data: adsb.lol (ODbL)", "#SquawkRadar #Squawk7700 #Squawk7600 #Squawk7500 #Aviation #ADSB"]),
+            "\n\n".join([*body, "Signals only, incidents unconfirmed.", "#SquawkRadar #Squawk7700 #Squawk7600 #Squawk7500"]), {})
 
 
 # ---------------------------------------------------------------- command line
@@ -346,7 +350,7 @@ def main() -> int:
             events, missing = week_events(folder, day)
             if missing:
                 print(f"Days not read yet: {', '.join(map(str, missing))}")
-            if not events or (missing and platforms):
+            if all(e["code"] == "7500" for e in events) or (missing and platforms):
                 return 0
             post = weekly(events, day, folder, session)
         else:

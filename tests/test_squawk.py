@@ -765,7 +765,7 @@ class Extras(unittest.TestCase):
                     extras.main()
                 self.assertEqual(posts, expected)
 
-    def test_week_ends_on_friday_and_leaves_short_codes_out(self):
+    def test_week_ends_on_friday_and_never_names_a_7500(self):
         self.assertEqual({extras.week_end(date(2027, 1, d)) for d in range(3, 10)}, {date(2027, 1, 1)})
         event = {"hex": "a1", "code": "7700", "start": 0, "end": 600}
         with tempfile.TemporaryDirectory() as tmp:
@@ -773,7 +773,16 @@ class Extras(unittest.TestCase):
             (Path(tmp) / "history" / "2027-01-01.json").write_text(json.dumps(
                 [event, {**event, "end": 200}, {**event, "code": "7500"}, {**event, "hex": "000001"}]))
             events, missing = extras.week_events(Path(tmp), date(2027, 1, 1))
-        self.assertEqual((events, len(missing)), ([event], 6))
+            self.assertEqual(([e["code"] for e in events], len(missing)), (["7700", "7500"], 6))
+            hijack = {"code": "7500", "start": 0, "end": 9000, "hex": "bbbbbb", "flight": "SECRET1", "lat": 10, "lon": 10}
+            named = {**hijack, "code": "7700", "end": 600, "flight": "TST1", "ending": None}
+            with mock.patch.object(map_image, "street_map", lambda l, t, z, w, h, *_: Image.new("RGB", (w, h))):
+                _, caption, x_text, _ = extras.weekly([hijack, named], date(2027, 1, 1), Path(tmp), None)
+        for text in (caption, x_text):
+            self.assertIn("7500 hijack code: 1 (unverified", text)
+            self.assertIn("TST1, 10 min", text)
+            self.assertNotIn("SECRET1", text)
+        self.assertLessEqual(squawk.x_length(x_text), 280)
 
 
 class Episodes(unittest.TestCase):

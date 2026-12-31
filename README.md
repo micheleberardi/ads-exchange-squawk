@@ -95,7 +95,7 @@ While it reads the archive, `history.py` also saves in `data/extras` what `extra
 ```sh
 python extras.py returns    # an airliner that landed back where it had left: one a day, the one that went farthest
 python extras.py special    # NOAA, NASA, firefighting tankers, Beluga, Dreamlifter: one a day, each at most once a week
-python extras.py weekly     # the 7700 and 7600 of Saturday to Friday in one card
+python extras.py weekly     # the squawks of Saturday to Friday in one card; 7500 is counted, never named
 ```
 
 They only prepare the post and show it; `--publish-facebook`, `--publish-instagram` and `--publish-x` publish it, once,
