@@ -1,0 +1,850 @@
+{
+ "airports": [
+  {
+   "icaoId": "EGLL",
+   "iataId": "LHR",
+   "faaId": null,
+   "name": "LONDON/HEATHROW AIRPORT",
+   "state": "EN",
+   "country": "GB",
+   "source": "Intl",
+   "type": "ARP",
+   "lat": 51.4719,
+   "lon": -0.4638,
+   "elev": 26,
+   "magdec": "0",
+   "owner": "P",
+   "rwyNum": "2",
+   "rwyLength": "L",
+   "rwyType": "H",
+   "services": "S",
+   "tower": "T",
+   "beacon": "B",
+   "passengers": "61610",
+   "freqs": "ATIS,128.07;TWR,118.5",
+   "priority": "0",
+   "runways": [
+    {
+     "id": "09L/27R",
+     "dimension": "12802x164",
+     "surface": "H",
+     "alignment": 89
+    },
+    {
+     "id": "09R/27L",
+     "dimension": "12008x164",
+     "surface": "H",
+     "alignment": 89
+    }
+   ]
+  },
+  {
+   "icaoId": "KACY",
+   "iataId": "ACY",
+   "faaId": "ACY",
+   "name": "ATLANTIC CITY/ATLANTIC CITY INTL ",
+   "state": "NJ",
+   "country": "US",
+   "source": "FAA",
+   "type": "ARP",
+   "lat": 39.4576,
+   "lon": -74.5772,
+   "elev": 22,
+   "magdec": "10W",
+   "owner": "P",
+   "rwyNum": "3",
+   "rwyLength": "L",
+   "rwyType": "A",
+   "services": "S",
+   "tower": "T",
+   "beacon": "B",
+   "operations": "0",
+   "passengers": "830",
+   "freqs": "LCL/P,120.3;ATIS,125.725",
+   "priority": "3",
+   "runways": [
+    {
+     "id": "04/22",
+     "dimension": "6145x150",
+     "surface": "A",
+     "alignment": 28
+    },
+    {
+     "id": "13/31",
+     "dimension": "10001x150",
+     "surface": "A",
+     "alignment": 118
+    },
+    {
+     "id": "H1",
+     "dimension": "102x102",
+     "surface": "A",
+     "alignment": null
+    }
+   ]
+  },
+  {
+   "icaoId": "KBOS",
+   "iataId": "BOS",
+   "faaId": "BOS",
+   "name": "BOSTON/GENERAL EDWARD LAWRENCE LOGAN INTL ",
+   "state": "MA",
+   "country": "US",
+   "source": "FAA",
+   "type": "ARP",
+   "lat": 42.3629,
+   "lon": -71.0064,
+   "elev": 5,
+   "magdec": "15W",
+   "owner": "P",
+   "rwyNum": "6",
+   "rwyLength": "L",
+   "rwyType": "A",
+   "services": "S",
+   "tower": "T",
+   "beacon": "B",
+   "operations": "0",
+   "passengers": "36110",
+   "freqs": "LCL/P,124.725;LCL/P,128.8;LCL/P,132.225;D-ATIS,135.0;D-ATIS,135.0",
+   "priority": "2",
+   "runways": [
+    {
+     "id": "04L/22R",
+     "dimension": "7864x150",
+     "surface": "A",
+     "alignment": 20
+    },
+    {
+     "id": "04R/22L",
+     "dimension": "10006x150",
+     "surface": "A",
+     "alignment": 20
+    },
+    {
+     "id": "09/27",
+     "dimension": "7001x150",
+     "surface": "A",
+     "alignment": 77
+    },
+    {
+     "id": "14/32",
+     "dimension": "5000x100",
+     "surface": "A",
+     "alignment": 125
+    },
+    {
+     "id": "15L/33R",
+     "dimension": "2557x100",
+     "surface": "A",
+     "alignment": 135
+    },
+    {
+     "id": "15R/33L",
+     "dimension": "10083x150",
+     "surface": "A",
+     "alignment": 135
+    }
+   ]
+  },
+  {
+   "icaoId": "KJFK",
+   "iataId": "JFK",
+   "faaId": "JFK",
+   "name": "NEW YORK/JOHN F KENNEDY INTL ",
+   "state": "NY",
+   "country": "US",
+   "source": "FAA",
+   "type": "ARP",
+   "lat": 40.6399,
+   "lon": -73.7787,
+   "elev": 4,
+   "magdec": "13W",
+   "owner": "P",
+   "rwyNum": "4",
+   "rwyLength": "L",
+   "rwyType": "C",
+   "services": "S",
+   "tower": "T",
+   "beacon": "B",
+   "operations": "0",
+   "passengers": "55280",
+   "freqs": "D-ATIS,115.4;D-ATIS,117.7;LCL/P,119.1;LCL/P,123.9;D-ATIS,128.725",
+   "priority": "0",
+   "runways": [
+    {
+     "id": "04L/22R",
+     "dimension": "12079x200",
+     "surface": "C",
+     "alignment": 31
+    },
+    {
+     "id": "04R/22L",
+     "dimension": "8400x200",
+     "surface": "A",
+     "alignment": 31
+    },
+    {
+     "id": "13L/31R",
+     "dimension": "10000x200",
+     "surface": "C",
+     "alignment": 121
+    },
+    {
+     "id": "13R/31L",
+     "dimension": "14511x200",
+     "surface": "C",
+     "alignment": 121
+    }
+   ]
+  },
+  {
+   "icaoId": "KPAO",
+   "iataId": "PAO",
+   "faaId": "PAO",
+   "name": "PALO ALTO/PALO ALTO ",
+   "state": "CA",
+   "country": "US",
+   "source": "FAA",
+   "type": "ARP",
+   "lat": 37.4611,
+   "lon": -122.115,
+   "elev": 2,
+   "magdec": "15E",
+   "owner": "P",
+   "rwyNum": "1",
+   "rwyLength": "M",
+   "rwyType": "A",
+   "services": "S",
+   "tower": "T",
+   "beacon": "B",
+   "operations": "0",
+   "freqs": "LCL/P,118.6;ATIS,135.275",
+   "priority": "5",
+   "runways": [
+    {
+     "id": "13/31",
+     "dimension": "2441x70",
+     "surface": "A",
+     "alignment": 142
+    }
+   ]
+  },
+  {
+   "icaoId": "KTEB",
+   "iataId": "TEB",
+   "faaId": "TEB",
+   "name": "TETERBORO/TETERBORO ",
+   "state": "NJ",
+   "country": "US",
+   "source": "FAA",
+   "type": "ARP",
+   "lat": 40.8501,
+   "lon": -74.0608,
+   "elev": 2,
+   "magdec": "12W",
+   "owner": "P",
+   "rwyNum": "2",
+   "rwyLength": "M",
+   "rwyType": "A",
+   "services": "S",
+   "tower": "T",
+   "beacon": "B",
+   "operations": "0",
+   "freqs": "D-ATIS,114.2;LCL/P,119.5;D-ATIS,132.85",
+   "priority": "5",
+   "runways": [
+    {
+     "id": "01/19",
+     "dimension": "6997x150",
+     "surface": "A",
+     "alignment": 3
+    },
+    {
+     "id": "06/24",
+     "dimension": "6014x150",
+     "surface": "A",
+     "alignment": 48
+    }
+   ]
+  },
+  {
+   "icaoId": "LIRF",
+   "iataId": "FCO",
+   "faaId": null,
+   "name": "ROMA FIUMICINO AIRPORT",
+   "state": "RM",
+   "country": "IT",
+   "source": "Intl",
+   "type": "ARP",
+   "lat": 41.8002,
+   "lon": 12.2458,
+   "elev": 2,
+   "magdec": "3E",
+   "owner": "P",
+   "rwyNum": "3",
+   "rwyLength": "L",
+   "rwyType": "H",
+   "services": "S",
+   "tower": "T",
+   "beacon": "B",
+   "passengers": "29350",
+   "freqs": "ATIS,126.12;TWR,118.7",
+   "priority": "0",
+   "runways": [
+    {
+     "id": "16L/34R",
+     "dimension": "12802x197",
+     "surface": "H",
+     "alignment": 159
+    },
+    {
+     "id": "16R/34L",
+     "dimension": "12802x197",
+     "surface": "H",
+     "alignment": 159
+    },
+    {
+     "id": "07/25",
+     "dimension": "10849x148",
+     "surface": "H",
+     "alignment": 66
+    }
+   ]
+  }
+ ],
+ "metars": [
+  {
+   "icaoId": "KACY",
+   "receiptTime": "2026-12-29T23:58:15.086Z",
+   "obsTime": 1798588440,
+   "reportTime": "2026-12-30T00:00:00.000Z",
+   "temp": 3.9,
+   "dewp": 0.6,
+   "wdir": 0,
+   "wspd": 0,
+   "visib": "10+",
+   "altim": 1010.2,
+   "slp": 1010.1,
+   "qcField": 4,
+   "presTend": 2,
+   "maxT": 10,
+   "minT": 3.3,
+   "metarType": "METAR",
+   "rawOb": "METAR KACY 292354Z 00000KT 10SM BKN037 04/01 A2983 RMK AO2 SLP101 T00390006 10100 20033 53020",
+   "lat": 39.452,
+   "lon": -74.567,
+   "elev": 18,
+   "name": "Atlantic City Intl, NJ, US",
+   "cover": "BKN",
+   "clouds": [
+    {
+     "cover": "BKN",
+     "base": 3700
+    }
+   ],
+   "fltCat": "VFR"
+  },
+  {
+   "icaoId": "KPAO",
+   "receiptTime": "2026-12-29T23:49:28.352Z",
+   "obsTime": 1798588020,
+   "reportTime": "2026-12-30T00:00:00.000Z",
+   "temp": 12,
+   "dewp": 11,
+   "wdir": 130,
+   "wspd": 16,
+   "wgst": 24,
+   "visib": 7,
+   "altim": 1002.8,
+   "qcField": 0,
+   "wxString": "SHRA",
+   "metarType": "METAR",
+   "rawOb": "METAR KPAO 292347Z 13016G24KT 7SM SHRA BKN015 OVC029 12/11 A2961",
+   "lat": 37.458,
+   "lon": -122.112,
+   "elev": 2,
+   "name": "Palo Alto Arpt, CA, US",
+   "cover": "OVC",
+   "clouds": [
+    {
+     "cover": "BKN",
+     "base": 1500
+    },
+    {
+     "cover": "OVC",
+     "base": 2900
+    }
+   ],
+   "fltCat": "MVFR"
+  },
+  {
+   "icaoId": "KTEB",
+   "receiptTime": "2026-12-29T23:54:16.262Z",
+   "obsTime": 1798588260,
+   "reportTime": "2026-12-30T00:00:00.000Z",
+   "temp": 5,
+   "dewp": -1.7,
+   "wdir": 340,
+   "wspd": 5,
+   "visib": "10+",
+   "altim": 1008.9,
+   "slp": 1008.7,
+   "qcField": 4,
+   "presTend": 1,
+   "maxT": 7.8,
+   "minT": 5,
+   "metarType": "METAR",
+   "rawOb": "METAR KTEB 292351Z 34005KT 10SM CLR 05/M02 A2979 RMK AO2 SLP087 T00501017 10078 20050 51010",
+   "lat": 40.859,
+   "lon": -74.0562,
+   "elev": 3,
+   "name": "Teterboro Arpt, NJ, US",
+   "cover": "CLR",
+   "clouds": [],
+   "fltCat": "VFR"
+  },
+  {
+   "icaoId": "LIRF",
+   "receiptTime": "2026-12-29T23:55:16.491Z",
+   "obsTime": 1798588200,
+   "reportTime": "2026-12-30T00:00:00.000Z",
+   "temp": 6,
+   "dewp": 6,
+   "wdir": 80,
+   "wspd": 4,
+   "visib": "6+",
+   "altim": 1024,
+   "qcField": 16,
+   "metarType": "METAR",
+   "rawOb": "METAR LIRF 292350Z 08004KT 9999 FEW020 06/06 Q1024 NOSIG",
+   "lat": 41.8,
+   "lon": 12.239,
+   "elev": 2,
+   "name": "Rome/Fiumicino, RM, IT",
+   "cover": "FEW",
+   "clouds": [
+    {
+     "cover": "FEW",
+     "base": 2000
+    }
+   ],
+   "fltCat": "VFR"
+  }
+ ],
+ "tafs": [
+  {
+   "icaoId": "KACY",
+   "dbPopTime": "2026-12-29T23:20:09.858Z",
+   "bulletinTime": "2026-12-29T23:20:00.000Z",
+   "issueTime": "2026-12-29T23:20:00.000Z",
+   "validTimeFrom": 1798588800,
+   "validTimeTo": 1798675200,
+   "rawTAF": "TAF KACY 292320Z 3000/3024 34005KT P6SM BKN035 FM300300 33004KT 6SM -RA BR OVC025 FM300500 32008KT 4SM -RA BR OVC010 TEMPO 3006/3009 BKN009 FM301000 30009KT P6SM BKN015 FM301200 31010KT P6SM BKN025 FM301500 31015G23KT P6SM SCT040 FM302100 30008KT P6SM SKC",
+   "mostRecent": 1,
+   "remarks": "",
+   "lat": 39.45204,
+   "lon": -74.567,
+   "elev": 18,
+   "prior": 3,
+   "name": "Atlantic City Intl",
+   "fcsts": [
+    {
+     "timeFrom": 1798588800,
+     "timeTo": 1798599600,
+     "timeBec": null,
+     "fcstChange": null,
+     "probability": null,
+     "wdir": 340,
+     "wspd": 5,
+     "wgst": null,
+     "wshearHgt": null,
+     "wshearDir": null,
+     "wshearSpd": null,
+     "visib": "6+",
+     "altim": null,
+     "vertVis": null,
+     "wxString": null,
+     "notDecoded": null,
+     "clouds": [
+      {
+       "cover": "BKN",
+       "base": 3500,
+       "type": null
+      }
+     ],
+     "icgTurb": [],
+     "temp": []
+    },
+    {
+     "timeFrom": 1798599600,
+     "timeTo": 1798606800,
+     "timeBec": null,
+     "fcstChange": "FM",
+     "probability": null,
+     "wdir": 330,
+     "wspd": 4,
+     "wgst": null,
+     "wshearHgt": null,
+     "wshearDir": null,
+     "wshearSpd": null,
+     "visib": 6,
+     "altim": null,
+     "vertVis": null,
+     "wxString": "-RA BR",
+     "notDecoded": null,
+     "clouds": [
+      {
+       "cover": "OVC",
+       "base": 2500,
+       "type": null
+      }
+     ],
+     "icgTurb": [],
+     "temp": []
+    },
+    {
+     "timeFrom": 1798606800,
+     "timeTo": 1798624800,
+     "timeBec": null,
+     "fcstChange": "FM",
+     "probability": null,
+     "wdir": 320,
+     "wspd": 8,
+     "wgst": null,
+     "wshearHgt": null,
+     "wshearDir": null,
+     "wshearSpd": null,
+     "visib": 4,
+     "altim": null,
+     "vertVis": null,
+     "wxString": "-RA BR",
+     "notDecoded": null,
+     "clouds": [
+      {
+       "cover": "OVC",
+       "base": 1000,
+       "type": null
+      }
+     ],
+     "icgTurb": [],
+     "temp": []
+    },
+    {
+     "timeFrom": 1798610400,
+     "timeTo": 1798621200,
+     "timeBec": null,
+     "fcstChange": "TEMPO",
+     "probability": null,
+     "wdir": null,
+     "wspd": null,
+     "wgst": null,
+     "wshearHgt": null,
+     "wshearDir": null,
+     "wshearSpd": null,
+     "visib": "",
+     "altim": null,
+     "vertVis": null,
+     "wxString": null,
+     "notDecoded": null,
+     "clouds": [
+      {
+       "cover": "BKN",
+       "base": 900,
+       "type": null
+      }
+     ],
+     "icgTurb": [],
+     "temp": []
+    },
+    {
+     "timeFrom": 1798624800,
+     "timeTo": 1798632000,
+     "timeBec": null,
+     "fcstChange": "FM",
+     "probability": null,
+     "wdir": 300,
+     "wspd": 9,
+     "wgst": null,
+     "wshearHgt": null,
+     "wshearDir": null,
+     "wshearSpd": null,
+     "visib": "6+",
+     "altim": null,
+     "vertVis": null,
+     "wxString": null,
+     "notDecoded": null,
+     "clouds": [
+      {
+       "cover": "BKN",
+       "base": 1500,
+       "type": null
+      }
+     ],
+     "icgTurb": [],
+     "temp": []
+    },
+    {
+     "timeFrom": 1798632000,
+     "timeTo": 1798642800,
+     "timeBec": null,
+     "fcstChange": "FM",
+     "probability": null,
+     "wdir": 310,
+     "wspd": 10,
+     "wgst": null,
+     "wshearHgt": null,
+     "wshearDir": null,
+     "wshearSpd": null,
+     "visib": "6+",
+     "altim": null,
+     "vertVis": null,
+     "wxString": null,
+     "notDecoded": null,
+     "clouds": [
+      {
+       "cover": "BKN",
+       "base": 2500,
+       "type": null
+      }
+     ],
+     "icgTurb": [],
+     "temp": []
+    },
+    {
+     "timeFrom": 1798642800,
+     "timeTo": 1798664400,
+     "timeBec": null,
+     "fcstChange": "FM",
+     "probability": null,
+     "wdir": 310,
+     "wspd": 15,
+     "wgst": 23,
+     "wshearHgt": null,
+     "wshearDir": null,
+     "wshearSpd": null,
+     "visib": "6+",
+     "altim": null,
+     "vertVis": null,
+     "wxString": null,
+     "notDecoded": null,
+     "clouds": [
+      {
+       "cover": "SCT",
+       "base": 4000,
+       "type": null
+      }
+     ],
+     "icgTurb": [],
+     "temp": []
+    },
+    {
+     "timeFrom": 1798664400,
+     "timeTo": 1798675200,
+     "timeBec": null,
+     "fcstChange": "FM",
+     "probability": null,
+     "wdir": 300,
+     "wspd": 8,
+     "wgst": null,
+     "wshearHgt": null,
+     "wshearDir": null,
+     "wshearSpd": null,
+     "visib": "6+",
+     "altim": null,
+     "vertVis": null,
+     "wxString": null,
+     "notDecoded": null,
+     "clouds": [
+      {
+       "cover": "SKC",
+       "base": null,
+       "type": null
+      }
+     ],
+     "icgTurb": [],
+     "temp": []
+    }
+   ]
+  },
+  {
+   "icaoId": "KTEB",
+   "dbPopTime": "2026-12-29T23:39:43.603Z",
+   "bulletinTime": "2026-12-29T23:39:00.000Z",
+   "issueTime": "2026-12-29T23:39:00.000Z",
+   "validTimeFrom": 1798588800,
+   "validTimeTo": 1798696800,
+   "rawTAF": "TAF KTEB 292339Z 3000/3106 33005KT P6SM BKN035 FM300800 31005KT 4SM -SNRA OVC030 FM301100 31007KT P6SM BKN035 FM301400 31012G21KT P6SM SCT040 FM302300 31008KT P6SM SKC FM310200 31005KT P6SM SKC",
+   "mostRecent": 1,
+   "remarks": "",
+   "lat": 40.85898,
+   "lon": -74.05617,
+   "elev": 3,
+   "prior": 6,
+   "name": "Teterboro Arpt",
+   "fcsts": [
+    {
+     "timeFrom": 1798588800,
+     "timeTo": 1798617600,
+     "timeBec": null,
+     "fcstChange": null,
+     "probability": null,
+     "wdir": 330,
+     "wspd": 5,
+     "wgst": null,
+     "wshearHgt": null,
+     "wshearDir": null,
+     "wshearSpd": null,
+     "visib": "6+",
+     "altim": null,
+     "vertVis": null,
+     "wxString": null,
+     "notDecoded": null,
+     "clouds": [
+      {
+       "cover": "BKN",
+       "base": 3500,
+       "type": null
+      }
+     ],
+     "icgTurb": [],
+     "temp": []
+    },
+    {
+     "timeFrom": 1798617600,
+     "timeTo": 1798628400,
+     "timeBec": null,
+     "fcstChange": "FM",
+     "probability": null,
+     "wdir": 310,
+     "wspd": 5,
+     "wgst": null,
+     "wshearHgt": null,
+     "wshearDir": null,
+     "wshearSpd": null,
+     "visib": 4,
+     "altim": null,
+     "vertVis": null,
+     "wxString": "-SN -RA",
+     "notDecoded": null,
+     "clouds": [
+      {
+       "cover": "OVC",
+       "base": 3000,
+       "type": null
+      }
+     ],
+     "icgTurb": [],
+     "temp": []
+    },
+    {
+     "timeFrom": 1798628400,
+     "timeTo": 1798639200,
+     "timeBec": null,
+     "fcstChange": "FM",
+     "probability": null,
+     "wdir": 310,
+     "wspd": 7,
+     "wgst": null,
+     "wshearHgt": null,
+     "wshearDir": null,
+     "wshearSpd": null,
+     "visib": "6+",
+     "altim": null,
+     "vertVis": null,
+     "wxString": null,
+     "notDecoded": null,
+     "clouds": [
+      {
+       "cover": "BKN",
+       "base": 3500,
+       "type": null
+      }
+     ],
+     "icgTurb": [],
+     "temp": []
+    },
+    {
+     "timeFrom": 1798639200,
+     "timeTo": 1798671600,
+     "timeBec": null,
+     "fcstChange": "FM",
+     "probability": null,
+     "wdir": 310,
+     "wspd": 12,
+     "wgst": 21,
+     "wshearHgt": null,
+     "wshearDir": null,
+     "wshearSpd": null,
+     "visib": "6+",
+     "altim": null,
+     "vertVis": null,
+     "wxString": null,
+     "notDecoded": null,
+     "clouds": [
+      {
+       "cover": "SCT",
+       "base": 4000,
+       "type": null
+      }
+     ],
+     "icgTurb": [],
+     "temp": []
+    },
+    {
+     "timeFrom": 1798671600,
+     "timeTo": 1798682400,
+     "timeBec": null,
+     "fcstChange": "FM",
+     "probability": null,
+     "wdir": 310,
+     "wspd": 8,
+     "wgst": null,
+     "wshearHgt": null,
+     "wshearDir": null,
+     "wshearSpd": null,
+     "visib": "6+",
+     "altim": null,
+     "vertVis": null,
+     "wxString": null,
+     "notDecoded": null,
+     "clouds": [
+      {
+       "cover": "SKC",
+       "base": null,
+       "type": null
+      }
+     ],
+     "icgTurb": [],
+     "temp": []
+    },
+    {
+     "timeFrom": 1798682400,
+     "timeTo": 1798696800,
+     "timeBec": null,
+     "fcstChange": "FM",
+     "probability": null,
+     "wdir": 310,
+     "wspd": 5,
+     "wgst": null,
+     "wshearHgt": null,
+     "wshearDir": null,
+     "wshearSpd": null,
+     "visib": "6+",
+     "altim": null,
+     "vertVis": null,
+     "wxString": null,
+     "notDecoded": null,
+     "clouds": [
+      {
+       "cover": "SKC",
+       "base": null,
+       "type": null
+      }
+     ],
+     "icgTurb": [],
+     "temp": []
+    }
+   ]
+  }
+ ]
+}

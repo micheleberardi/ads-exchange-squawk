@@ -6,6 +6,7 @@ import json
 from datetime import datetime, timezone
 import os
 from pathlib import Path
+import re
 import socket
 import sqlite3
 import sys
@@ -122,7 +123,7 @@ def x_length(text: str) -> int:
     return sum(1 if ord(c) <= 4351 or 8192 <= ord(c) <= 8205 or 8208 <= ord(c) <= 8223 else 2 for c in text)
 
 
-def x_message(aircraft: dict, code: str, now: datetime, note: str = "") -> str:
+def x_message(aircraft: dict, code: str, now: datetime, follow_up: bool = False) -> str:
     """Caption for X. No link: X charges a post with a link about 13 times as much."""
     route = aircraft.get("_route") or {}
     airline = route.get("airline") or aircraft.get("_airline")
@@ -130,29 +131,31 @@ def x_message(aircraft: dict, code: str, now: datetime, note: str = "") -> str:
     place = (aircraft.get("_place") or {}).get("en") or ""
     parts = place.split(", ")
     place = ", ".join(parts[:-1] if len(parts) > 2 else parts)   # the country goes when the region is there
-    minutes = aircraft.get("_duration_min")
+    minutes, ending = aircraft.get("_duration_min"), aircraft.get("_ending")
     who = " · ".join(str(x) for x in (aircraft_identity(aircraft)[:12], airline,
                                       aircraft.get("_model_name") or field(aircraft.get("t"))) if x)
     short = " · ".join(x for x in (aircraft_identity(aircraft)[:12], field(aircraft.get("t"))) if x)
     tags = f"#SquawkRadar #Squawk{code}{aircraft_hashtags(aircraft)}"
 
-    def compose(who: str, place: str, with_route: bool) -> str:
+    def compose(who: str, place: str, with_route: bool, ending: str) -> str:
         facts = [f"✈️ {who}",
                  f"🧭 {' → '.join(ends)} (route unconfirmed)" if with_route and all(ends) else "",
                  f"📍 Near {place}" if place else "",
-                 f"🕒 {now:%d %b %Y, %H:%M} UTC" + (f" · held {minutes} min" if minutes else "")]
-        return "\n\n".join([f"{X_ICONS[code]} SQUAWK {code} · {CODES[code].upper()}",
+                 f"🕒 {now:%d %b %Y, %H:%M} UTC" + (f" · held {minutes} min" if minutes else ""),
+                 f"🛬 {ending}" if ending else ""]
+        return "\n\n".join([f"{X_ICONS[code]} {'HOW IT ENDED · ' if follow_up else ''}SQUAWK {code} · {CODES[code].upper()}",
                             "\n".join(fact for fact in facts if fact),
-                            "\n".join(line for line in ("Signal only, incident unconfirmed.", note) if line),
+                            "Signal only, incident unconfirmed.",
                             tags])
 
     # When the text is too long: first without the route, then the town alone, then short names.
     town = parts[0]
     for version in ((who, place, True), (who, place, False), (who, town, False), (short, place, False),
                     (short, town, False), (short, "", False)):
-        message = compose(*version)
-        if x_length(message) <= 280:
-            return message
+        for end in dict.fromkeys((ending or "", re.sub(r"(at|to) .*\((\w+(?:-\w+)?)\)", r"\1 \2", ending or ""))):   # then its code alone
+            message = compose(*version, end)
+            if x_length(message) <= 280:
+                return message
     raise ValueError("X post exceeds 280 characters")
 
 
@@ -164,7 +167,7 @@ def aircraft_hashtags(aircraft: dict) -> str:
                    if code.isascii() and code.isalnum() and not code.isdigit())
 
 
-def facebook_message(aircraft: dict, code: str, now: datetime) -> str:
+def facebook_message(aircraft: dict, code: str, now: datetime, follow_up: bool = False) -> str:
     """English caption used for Facebook and Instagram."""
     meaning = CODES[code]
     flight = aircraft_identity(aircraft)
@@ -177,8 +180,8 @@ def facebook_message(aircraft: dict, code: str, now: datetime) -> str:
     position = (f"{latitude:.3f}, {longitude:.3f}"
                 if isinstance(latitude, (int, float)) and isinstance(longitude, (int, float)) else None)
     place = (aircraft.get("_place") or {}).get("en")
-    lines = [f"✈️ SQUAWK {code} · {meaning.upper()}", f"{flight} · {now:%d %b %Y, %H:%M} UTC",
-             DISCLAIMER, ""]
+    lines = [f"✈️ {'HOW IT ENDED · ' if follow_up else ''}SQUAWK {code} · {meaning.upper()}", f"{flight} · {now:%d %b %Y, %H:%M} UTC",
+             *([f"🛬 {aircraft['_ending']}"] if aircraft.get("_ending") else []), DISCLAIMER, ""]
     route = aircraft.get("_route") or {}
     origin, destination = route.get("origin") or {}, route.get("destination") or {}
     airline = route.get("airline") or aircraft.get("_airline")
@@ -478,8 +481,8 @@ def render_image(aircraft: dict, code: str, now: datetime, database: Path, sessi
 
 
 def live_reel(aircraft: dict, code: str, now: datetime, database: Path, session: requests.Session) -> tuple:
-    """Video with the 3D scenes for an alert that is on now: (file, caption, X note, Instagram options)."""
-    from history import make_reel, x_note
+    """Video with the 3D scenes for an alert that is on now: (file, caption, Instagram options)."""
+    from history import make_reel
     from photo_commons import model_name
     import voice
     aircraft["_model_name"] = model_name(aircraft.get("t"), aircraft.get("desc"))
@@ -487,13 +490,13 @@ def live_reel(aircraft: dict, code: str, now: datetime, database: Path, session:
              "lat": aircraft["lat"], "lon": aircraft["lon"], "live": True}
     output = database.parent / "reels" / "live" / f"{aircraft['hex']}-{code}.mp4"
     # When one platform refuses the post, the next runs try again with the same video.
-    made = output.with_suffix(".json")
+    made = output.with_suffix(".post.json")
     if output.is_file() and made.is_file() and time.time() - made.stat().st_mtime < REUSE_SECONDS:
         return output, *json.loads(made.read_text())
     narrated = voice.available()
     video, message, options = make_reel(aircraft, event, database.parent, session, narrated, True, output)
-    made.write_text(json.dumps([message, x_note(options, narrated), options]))
-    return video, message, x_note(options, narrated), options
+    made.write_text(json.dumps([message, options]))
+    return video, message, options
 
 
 def live_post(aircraft: dict, code: str, now: datetime, database: Path, session: requests.Session, cards: bool) -> tuple:
@@ -504,7 +507,7 @@ def live_post(aircraft: dict, code: str, now: datetime, database: Path, session:
         except Exception as exc:  # the alert matters more than the video
             print(f"No video for {aircraft['hex']}, using the card: {redact(exc)}", file=sys.stderr)
     image = render_image(aircraft, code, now, database, session)
-    return image, facebook_message(aircraft, code, now), "", {}
+    return image, facebook_message(aircraft, code, now), {}
 
 
 def publish(platform: str, media: Path, message: str, x_text: str, session: requests.Session, options: dict) -> str:
@@ -676,8 +679,8 @@ def run(platforms: list[str], database: Path, map_preview: bool = False, allow_7
                 continue
             try:
                 add_details(aircraft, database, session)
-                media, message, note, options = live_post(aircraft, code, now, database, session, cards)
-                x_text = x_message(aircraft, code, now, note) if "x" in pending else ""
+                media, message, options = live_post(aircraft, code, now, database, session, cards)
+                x_text = x_message(aircraft, code, now) if "x" in pending else ""
             except Exception as exc:  # keep going with the other alerts
                 failed = True
                 print(f"Preparing {icao} squawk {code} failed: {redact(exc)}", file=sys.stderr)

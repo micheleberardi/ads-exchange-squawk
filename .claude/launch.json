@@ -1,0 +1,7 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "towertalk", "runtimeExecutable": "npm", "runtimeArgs": ["--prefix", "towertalk", "run", "dev"], "port": 5183 },
+    { "name": "towertalk-build", "runtimeExecutable": "npm", "runtimeArgs": ["--prefix", "towertalk", "run", "preview"], "port": 5184 }
+  ]
+}

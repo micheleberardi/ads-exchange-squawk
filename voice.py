@@ -49,6 +49,8 @@ def say_model(name: str) -> str:
 
 
 def script(aircraft: dict, event: dict) -> str:
+    if event.get("script"):
+        return event["script"]
     name = str(aircraft.get("flight") or aircraft.get("r") or aircraft.get("hex") or "").strip()
     lines = [spell(name)]
     airline = (aircraft.get("_route") or {}).get("airline") or aircraft.get("_airline")
@@ -67,6 +69,10 @@ def script(aircraft: dict, event: dict) -> str:
     minutes = aircraft.get("_duration_min")
     if minutes:
         lines.append(f"Code active for {minutes} minute{'' if minutes == 1 else 's'}")
+    if aircraft.get("_ending"):   # without the codes in brackets
+        lines.append(re.sub(r" \([^)]*\)", "", ascii_text(aircraft["_ending"]))
+                     .replace(" min ", " minutes ").replace(" h ", " hours "))
+        lines[-1] = re.sub(r"\b1 (hour|minute)s", r"1 \1", lines[-1]).replace(" 00 minutes", "")
     lines.append("Transponder signal only. Incident not confirmed")
     return ". ".join(lines) + "."
 

@@ -1,0 +1,28 @@
+{
+  "id": "ifr-clearance", "version": 1, "rules": "IFR", "status": "draft",
+  "title": { "en": "IFR clearance delivery (future)", "it": "Autorizzazione IFR (futuro)" },
+  "phases": [{ "en": "IFR clearance", "it": "Autorizzazione IFR" }],
+  "legNeeds": {},
+  "steps": [
+    {
+      "id": "clearance-call", "phase": 1, "kind": "call", "station": "clearance",
+      "pilot": "{depName} Clearance, {csPilot}, with information {depAtis}, request IFR clearance to {destSay}.",
+      "pilotIt": "{depName} Clearance, {csPilot}, con informazione {depAtis}, richiedo autorizzazione IFR per {destSay}.",
+      "keywords": ["station", "call sign", "ATIS letter", "IFR to …"],
+      "hint": { "en": "Ask for your clearance.", "it": "Chiedi l'autorizzazione." },
+      "requires": [{ "type": "station", "key": "depName", "key2": "clearance" }, { "type": "callsign" }, { "type": "information", "key": "depAtis" }, { "type": "concept", "key": "ifrRequest" }],
+      "why": { "en": "An IFR flight needs a clearance before taxi.", "it": "Un volo IFR richiede un'autorizzazione prima del rullaggio." }, "ref": "AIM 4-4-1, 5-2-1"
+    },
+    {
+      "id": "craft", "phase": 1, "kind": "readback", "station": "clearance",
+      "atc": ["{csAtc}, cleared to {destSay} airport as filed. Climb and maintain {cruiseAlt}. Departure frequency {depFreq}. Squawk {squawk}."],
+      "pilot": "Cleared to {destSay} as filed, climb and maintain {cruiseAlt}, departure {depFreq}, squawk {squawk}, {csPilot}.",
+      "pilotIt": "Autorizzato a {destSay} come da piano, salgo e mantengo {cruiseAlt}, departure {depFreq}, transponder {squawk}, {csPilot}.",
+      "keywords": ["C: cleared to", "R: route", "A: altitude", "F: frequency", "T: transponder"],
+      "hint": { "en": "Use CRAFT: Clearance limit, Route, Altitude, Frequency, Transponder.", "it": "Usa CRAFT: limite, rotta, quota, frequenza, transponder." },
+      "requires": [{ "type": "concept", "key": "clearedTo" }, { "type": "concept", "key": "asFiled" }, { "type": "altitude", "key": "cruiseAlt" }, { "type": "frequency", "key": "depFreq" }, { "type": "squawk", "key": "squawk" }, { "type": "callsign" }],
+      "grants": "ifr",
+      "why": { "en": "Read back every element of the clearance.", "it": "Ripeti ogni elemento dell'autorizzazione." }, "ref": "AIM 4-4-7, 5-2-6"
+    }
+  ]
+}

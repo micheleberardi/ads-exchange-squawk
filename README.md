@@ -77,14 +77,29 @@ python history.py --publish-instagram --publish-facebook --as-reels   # one even
 python history.py --publish-instagram --as-reels --only RUK31TD       # a flight you choose
 ```
 
-Aircraft that never moved are skipped. An event already posted live as a video is not posted again. Reels carry a synthetic
-narration (`--silent` turns it off), labelled on screen and in the caption and declared to
+Aircraft that never moved are skipped. An event already posted live as a video gets one more post,
+"How it ended", if the archive shows the aircraft landing at an airport; it does not count towards `--max-posts`.
+Other events say it in their only post. Reels carry a synthetic
+narration (`--silent` turns it off), labelled on screen and declared to
 Instagram as AI-generated. `sh scripts/install-voice.sh` installs the voice below and sets it in `.env`; on a server install
 `ffmpeg` and `python3-venv` first. Set `PIPER_MODEL` by hand to use another free [Piper](https://github.com/OHF-Voice/piper1-gpl)
 voice such as `en_US-norman-medium` (public-domain recordings; needs `piper-tts`). Without it, a macOS
 system voice is used, which as far as we know is licensed for personal use only. The aircraft moves only along
 received positions, and the path turns to the alert colour while the code was on. Try the look
 with `python reel.py --demo data/reels/demo.mp4`, a made-up flight labelled DEMO.
+
+### Other posts from the archive
+
+While it reads the archive, `history.py` also saves in `data/extras` what `extras.py` publishes:
+
+```sh
+python extras.py returns    # an airliner that landed back where it had left: one a day, the one that went farthest
+python extras.py special    # NOAA, NASA, firefighting tankers, Beluga, Dreamlifter: one a day, each at most once a week
+python extras.py weekly     # the 7700 and 7600 of Saturday to Friday in one card
+```
+
+They only prepare the post and show it; `--publish-facebook`, `--publish-instagram` and `--publish-x` publish it, once,
+so cron can run them every hour. The reason of a return and the mission of a flight are never guessed.
 
 ### Reels with 3D scenes
 
@@ -96,8 +111,7 @@ transponder and the map. The scenes are short clips made once with Blender (`sh 
 desktop computer) and kept in `data/scene3d`, which is part of this repository; the machine that
 makes the reels only needs `ffmpeg`. High-wing Cessnas are shown as a Cessna 172 and
 every other aircraft as a Boeing 737-800, the default; the screen names the model shown. There are clips for
-7700 and 7600 only, so a 7500 gets the usual reel. The scenes are illustrations and say so on screen
-and in the caption: no airline livery, generic pilots who only sit at the controls,
+7700 and 7600 only, so a 7500 gets the usual reel. The scenes are illustrations and say so on screen: no airline livery, generic pilots who only sit at the controls,
 nothing about what happened on board.
 
 The 3D models are FlightGear's [737-800YV](https://github.com/YV3399/737-800YV) and

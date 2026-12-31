@@ -12,6 +12,7 @@ from bisect import bisect_right
 from datetime import datetime, timezone
 from math import atan2, cos, degrees, radians, sin
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -69,7 +70,9 @@ class Scene:
                  seconds: float = SECONDS, narrated: bool = False):
         self.aircraft, self.event = aircraft, event
         self.fly_end, self.narrated = seconds - HOLD, narrated
-        self.title, self.color = CODE_STYLE.get(event["code"], ("ADS-B ALERT", RADAR))
+        # `style`: the words and colour of a post that is not about a squawk (see extras.py).
+        self.style = event.get("style") or {}
+        self.title, self.color = (self.style["title"], self.style["color"]) if self.style else CODE_STYLE.get(event["code"], ("ADS-B ALERT", RADAR))
         path = [tuple(p[:2]) for p in event.get("path") or []]
         times = event.get("path_times") or []
         self.timed = len(path) > 1 and len(times) == len(path)
@@ -107,13 +110,13 @@ class Scene:
         draw.ellipse((MARGIN + 7, 271, MARGIN + 15, 279), fill=RADAR)
         brand = "SQUAWK RADAR" + ("  DEMO" if self.aircraft.get("_demo") else "")
         draw.text((MARGIN + 33, 259), brand, fill=RADAR, font=mono(24))
-        pill, pill_font = f"SQUAWK {self.event['code']}", mono(24)
+        pill, pill_font = self.style.get("pill") or f"SQUAWK {self.event['code']}", mono(24)
         w = draw.textlength(pill, font=pill_font) + 36
         draw.rounded_rectangle((SAFE_RIGHT - w, 254, SAFE_RIGHT, 296), radius=21, fill=self.color)
         draw.text((SAFE_RIGHT - w + 18, 259), pill, fill=NAVY, font=pill_font)
         text, f = fit(draw, self.title, bold, 58, SAFE_RIGHT - MARGIN, 36)
         draw.text((MARGIN, 310), text, fill=self.color, font=f)
-        text, f = fit(draw, DISCLAIMER, medium, 27, SAFE_RIGHT - MARGIN, 20)
+        text, f = fit(draw, self.style.get("note") or DISCLAIMER, medium, 27, SAFE_RIGHT - MARGIN, 20)
         draw.text((MARGIN, 384), text, fill=TEXT, font=f)
         return layer
 
@@ -138,11 +141,14 @@ class Scene:
         place = (a.get("_place") or {}).get("en")
         seen = "Code seen" if self.event.get("live") else "Code first seen"   # live: it may have been on before
         text = f"{seen} near {ascii_text(place)}" if place else f"{seen} at {a['lat']:.2f}, {a['lon']:.2f}"
-        text, f = fit(draw, text, medium, 26, limit, 20)
+        if a.get("_ending"):   # it matters more; the place is on the map and in the narration
+            text = re.sub(r"(at|to) .*\((\w+(?:-\w+)?)\)", r"\1 \2", a["_ending"]).replace(" after the code appeared", " later")
+        text = ascii_text(self.style.get("line") or text)
+        text, f = fit(draw, text, bold if a.get("_ending") else medium, 26, limit, 18)
         draw.text((MARGIN, 1346), text, fill=TEXT, font=f)
         third, draw = self._layer()
         stats = dict(card_stats(a))
-        shown = [(k, stats[k]) for k in ("CODE HELD", "ALTITUDE", "GROUND SPEED") if stats.get(k) not in (None, "")]
+        shown = self.style.get("stats") or [(k, stats[k]) for k in ("CODE HELD", "ALTITUDE", "GROUND SPEED") if stats.get(k) not in (None, "")]
         for i, (label, value) in enumerate(shown):
             x = MARGIN + i * (limit // 3)
             draw.text((x, 1398), label, fill=MUTED, font=mono(19))

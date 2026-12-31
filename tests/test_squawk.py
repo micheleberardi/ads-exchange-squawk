@@ -18,6 +18,7 @@ import requests
 from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import extras
 import history
 import jets
 import map_image
@@ -71,7 +72,7 @@ class LiveRun(unittest.TestCase):
             return "post-1"
 
         self.media = []
-        reel_made = lambda *a: (Path("reel.mp4"), "caption", "", {})
+        reel_made = lambda *a: (Path("reel.mp4"), "caption", {})
 
         with mock.patch.multiple(squawk, fetch_aircraft=fetch, configured=lambda _p: True,
                                  add_details=lambda *a: None, render_image=lambda *a: Path("card.png"),
@@ -137,8 +138,7 @@ class LiveRun(unittest.TestCase):
             first, again = (squawk.live_reel(plane(t="E145"), "7700", NOW, self.database, None) for _ in range(2))
         self.assertEqual((len(made), first), (1, again))
         self.assertTrue(made[0]["live"])
-        self.assertIn(reel3d.LABEL_3D, first[1])
-        self.assertEqual(first[2], "3D illustration · Synthetic voice")
+        self.assertTrue(first[2]["synthetic"])      # Instagram marks it as made with AI
 
     def test_code_gone_after_a_minute_is_not_posted(self):
         self.assertEqual(self.run_live([[plane()], []]), 0)
@@ -374,7 +374,8 @@ class ReelRun(unittest.TestCase):
             self.assertEqual(self.posts, [])
             self.run_history(*flags)
             self.assertEqual([kind for kind, _ in self.posts], ["reel"])
-            self.assertIn(voice.LABEL, self.posts[0][1])
+            self.assertIn(squawk.DISCLAIMER, self.posts[0][1])
+            self.assertNotIn(voice.LABEL, self.posts[0][1])    # it is on the video
             self.run_history(*flags)
             self.assertEqual(self.posts, [])
             self.run_history("--publish-instagram")
@@ -392,9 +393,34 @@ class ReelRun(unittest.TestCase):
             (self.data / "scene3d").mkdir()
             with mock.patch.object(reel3d, "scenes", lambda *a: {"credit": "3D model: X (GPL-2.0)"}):
                 self.run_history(*flags)
-            for text in (reel3d.LABEL_3D, "3D model: X (GPL-2.0)", voice.LABEL, squawk.DISCLAIMER):
-                self.assertIn(text, self.posts[0][1])
+            self.assertIn(squawk.DISCLAIMER, self.posts[0][1])
+            self.assertNotIn("3D", self.posts[0][1])           # it is on the video
             self.assertEqual(self.options[0], {"synthetic": True, "cover_ms": reel3d.COVER_MS})
+
+    def test_an_alert_posted_live_gets_one_post_about_how_it_ended(self):
+        _, event = reel.demo_flight()
+        flags = ("--publish-instagram", "--publish-x", "--as-reels", "--max-posts", "1")
+        ending = {"ending": {"at": event["start"] + 1440, "airport": "Cleveland Hopkins International Airport (CLE), Cleveland", "back": True}}
+        live = datetime.fromtimestamp(event["start"] + 600, timezone.utc).isoformat()
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
+            self.data = Path(tmp)
+            with closing(squawk.open_log(self.data / "sent.sqlite3")) as db:
+                for platform in ("instagram-reel", "x-reel"):
+                    db.execute("INSERT INTO sent VALUES (?, '7700', ?, ?)", (event["hex"], platform, live))
+                db.commit()
+            self.run_history(*flags)                       # where it landed is not known: no second post
+            self.assertEqual(self.posts, [])
+            two = {**ending, "more": [{"hex": "bbbbbb", "flight": "SECOND"}]}
+            refuse = mock.Mock(side_effect=RuntimeError("402"))
+            self.run_history(*flags, expected=1, publish_x=refuse, **two)
+            self.assertIn("HOW IT ENDED", self.posts[0][1])
+            self.run_history(*flags, "--max-posts", "5", **two)   # the other event is not held back
+            self.assertNotIn("HOW IT ENDED", self.posts[0][1])
+            self.run_history(*flags, **two)                # now the missing one on X
+            self.assertEqual([kind for kind, _ in self.posts], ["x"])
+            for _ in range(2):                             # the event from the archive gets no follow-up
+                self.run_history(*flags, **two)
+                self.assertEqual(self.posts, [])
 
     def test_parked_aircraft_get_no_reel_and_one_flight_can_be_chosen(self):
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
@@ -417,16 +443,19 @@ class Text(unittest.TestCase):
             self.assertIn("unconfirmed", squawk.x_message(plane(code), code, NOW))
 
     def test_x_caption_fits_and_has_no_link(self):
-        far = plane(t="B738", r="EI-DCL", hex="4ca9c2", _duration_min=12, _place={"en": "A" * 200})
+        far = plane(t="B738", r="EI-DCL", hex="4ca9c2", _duration_min=12, _ending="Returned to " + "B" * 90 +
+                    " International Airport (SNN), 1 h 24 min after the code appeared", _place={"en": "A" * 200})
         near = {**far, "_place": {"en": "Shannon, County Clare, Ireland"}}
         for code in squawk.CODES:
             for aircraft in (far, near):
-                text = squawk.x_message(aircraft, code, NOW, "3D illustration · Synthetic voice")
+                text = squawk.x_message(aircraft, code, NOW, True)
+                self.assertIn("HOW IT ENDED", text)
+                self.assertIn("Returned to SNN, 1 h 24 min", text)
                 self.assertLessEqual(squawk.x_length(text), 280)
                 self.assertNotIn("http", text)
-                self.assertIn("Synthetic voice", text)
                 self.assertTrue(text.endswith("#B738 #EIDCL #4CA9C2"), text)
-            self.assertIn("Near Shannon, County Clare\n", text)
+            self.assertIn("Near Shannon", text)
+            self.assertIn("Near Shannon, County Clare\n", squawk.x_message({**near, "_ending": None}, code, NOW))
 
     def test_x_uploads_a_reel_as_video(self):
         keys = {k: "test" for k in ("X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_TOKEN_SECRET")}
@@ -659,9 +688,92 @@ class Jets(unittest.TestCase):
             self.assertEqual(send.call_count, 3)
             self.assertIn("1 h 00 min", send.call_args.args[0])
 
+    def test_landing_is_told_only_when_it_was_seen(self):
+        out = self.leg(0, self.OAKLAND, self.LA)
+        self.assertIn("(LAX)", history.landing(out, 1800, 2400)["airport"])
+        self.assertIsNone(history.landing(out[:50], 1800, 2400))                 # lost at cruise height
+        half = self.leg(0, self.OAKLAND, (35.8, -120.3, 9), 30)
+        back = half[:-2] + [[p[0] + 1740, *p[1:]] for p in self.leg(0, (35.8, -120.3, 9), self.OAKLAND, 30)[2:]]
+        down = [back[-1][0] + 60, *self.OAKLAND[:2], "ground"]
+        ending = history.landing(back + [down], 1200, 1500)
+        self.assertEqual((ending["back"], ending["at"]), (True, down[0]))
+        self.assertEqual(history.ending_text({"start": 1200, "ending": {**ending, "at": 1200 + 5040}}).split("), ")[1],
+                         "1 h 24 min after the code appeared")
+
     def test_nothing_without_a_list(self):
         with mock.patch.dict(os.environ, {"JETS": ""}):
             self.assertEqual(jets.watched(), {})
+
+
+class Extras(unittest.TestCase):
+    def trace(self, back=True, kind="B738", registration="N1", callsign="TST12", silence=0):
+        """Oakland towards Los Angeles for half an hour, then back or on."""
+        out = Jets.leg(None, 0, Jets.OAKLAND, Jets.LA)
+        track = out[:31] + [[3600 - p[0] + silence, *p[1:]] for p in reversed(out[:30])] if back else out
+        return {"icao": "a00001", "r": registration, "t": kind, "timestamp": 1.79e9,
+                "trace": [[*p, 400, 90, 0, 0, {"flight": callsign}] for p in track]}
+
+    def test_return_needs_an_airliner_seen_all_the_way_back(self):
+        (story,) = extras.find(self.trace())
+        self.assertEqual((extras.code(story["from"]), extras.code(story["to"]), story["kind"]), ("OAK", "OAK", "return"))
+        self.assertGreater(story["away"], 200)
+        for other in ({"back": False}, {"callsign": "N12345"}, {"silence": 400}):
+            self.assertEqual(extras.find(self.trace(**other)), [], other)
+        self.assertTrue(extras.wanted(b'{"icao":"a","r":"N1","t":"B738"'))
+        self.assertFalse(extras.wanted(b'{"icao":"a","r":"N1","t":"C172"'))
+
+    def test_only_checked_registrations_are_special(self):
+        name = lambda r, t="B752": extras.special_name({"r": r, "t": t})
+        self.assertEqual((name("N119NA"), name("N350NA", "A320"), name("N531NA", "P28A")), (None, None, None))
+        self.assertEqual((name("N42RF"), name("N924NA", "T38"), name("X", "A337")),
+                         ("NOAA Hurricane Hunter", extras.NASA_T38, "Airbus BelugaXL"))
+
+    def test_texts_fit_and_claim_no_reason(self):
+        story = extras.find(self.trace())[0]
+        extra = {"_airline": "A" * 60, "_model_name": "Boeing 737-800", "_place": {"en": "Fresno"}}
+        for kind in ({}, {"kind": "special", "name": "NASA WB-57 high-altitude research jet"}):
+            text = extras.words({**story, **kind}, extra)
+            self.assertLessEqual(squawk.x_length(text["x"]), 280)
+            self.assertNotIn("http", text["x"])
+            for where in ("caption", "x", "script"):
+                self.assertIn("is not known", text[where])
+
+    def test_route_only_filters_and_each_post_goes_out_once(self):
+        story = extras.find(self.trace())[0]
+        route = lambda a, b: {"origin": {"iata_code": a}, "destination": {"iata_code": b}, "airline": "Example"}
+        with mock.patch("flight_route.flight_route", return_value=route("OAK", "LAX")) as lookup:
+            self.assertEqual(extras.pick_return([{**story, "flight": "BOE12"}], Path("x"), None), None)
+            self.assertEqual(extras.pick_return([story], Path("x"), None)["hex"], "a00001")
+            lookup.return_value = route("SFO", "OAK")
+            self.assertIsNone(extras.pick_return([story], Path("x"), None))
+        special = {**story, "kind": "special", "name": "NASA Super Guppy"}
+        refused = []
+        def publish(platform, *_):
+            if platform == "x" and not refused:
+                refused.append(1)
+                raise RuntimeError("402")
+            posts.append(platform)
+            return "id"
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
+                mock.patch.multiple(squawk, configured=lambda _p: True, publish=publish), \
+                mock.patch.object(extras, "make_video", lambda *a: (Path("a.mp4"), "c", "x", {})):
+            for day, expected in ((29, ["instagram"]), (29, ["x"]), (29, []), (30, [])):   # the same aircraft: not for a week
+                posts = []
+                extras.save([special], Path(tmp), date(2026, 12, day))
+                with mock.patch.object(sys, "argv", ["extras.py", "special", "--date", f"2026-12-{day}", "--publish-instagram",
+                                                     "--publish-x", "--database", f"{tmp}/sent.sqlite3"]):
+                    extras.main()
+                self.assertEqual(posts, expected)
+
+    def test_week_ends_on_friday_and_leaves_short_codes_out(self):
+        self.assertEqual({extras.week_end(date(2027, 1, d)) for d in range(3, 10)}, {date(2027, 1, 1)})
+        event = {"hex": "a1", "code": "7700", "start": 0, "end": 600}
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "history").mkdir()
+            (Path(tmp) / "history" / "2027-01-01.json").write_text(json.dumps(
+                [event, {**event, "end": 200}, {**event, "code": "7500"}, {**event, "hex": "000001"}]))
+            events, missing = extras.week_events(Path(tmp), date(2027, 1, 1))
+        self.assertEqual((events, len(missing)), ([event], 6))
 
 
 class Episodes(unittest.TestCase):

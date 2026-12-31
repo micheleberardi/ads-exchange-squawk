@@ -30,6 +30,7 @@ import time
 
 import requests
 
+import extras
 import jets
 import slack
 import squawk
@@ -42,6 +43,9 @@ SQUAWK_RE = re.compile(rb'"squawk"\s*:\s*"(7500|7600|7700)"')
 EPISODE_GAP = 30 * 60      # seconds without the code that end an episode
 PATH_MARGIN = 45 * 60      # flight path kept before and after the episode
 MAX_PATH_POINTS = 400
+LANDING_GAP = 15 * 60      # seconds between the last point in the air and the first on the ground
+LONGEST_FLIGHT = 12 * 3600 # after the code; a longer one is several aircraft sharing an address
+LOW_FEET = 1500            # above the field: lower than this at an airport, it landed there
 MIN_REEL_KM = 10           # a reel needs a flight to show; parked aircraft get no video
 
 
@@ -117,6 +121,34 @@ class ConcatStream:
 
 # ---------------------------------------------------------------- parsing
 
+def landing(track: list[list], start: float, end: float) -> dict | None:
+    """Where the flight that carried the code landed; None unless it was seen on or close to the ground at an
+    airport after the code came on. `back`: it is the airport it had left."""
+    flight = next((f for f in jets.flights(track) if f[0][0] <= start <= f[-1][0]), None)
+    if not flight:
+        return None
+    last = flight[-1]
+    after = next((p for p in track if p[0] > last[0]), None)
+    down = after if after and after[3] == "ground" and after[0] - last[0] <= LANDING_GAP else None
+    # A point on the ground is worth more than the last one in the air, which may be over another field.
+    name = (jets.airport([*down[:3], None], reach=6, strip_reach=2) if down
+            else jets.airport(last, LOW_FEET, reach=10, strip_reach=2))
+    if not name or (down or last)[0] - start > LONGEST_FLIGHT:
+        return None
+    return {"at": (down or last)[0], "airport": name, "back": name == jets.airport(flight[0])}
+
+
+def ending_text(event: dict) -> str | None:
+    """Returned to Cleveland Hopkins International Airport (CLE), 24 min after the code appeared"""
+    ending = event.get("ending")
+    if not ending:
+        return None
+    minutes = max(1, round((ending["at"] - event["start"]) / 60))
+    took = f"{minutes} min" if minutes < 60 else f"{minutes // 60} h {minutes % 60:02d} min"
+    name = ending["airport"].split("), ")[0].rstrip(")") + ")"
+    return f"{'Returned to' if ending['back'] else 'Landed at'} {name}, {took} after the code appeared"
+
+
 def episodes(trace_file: dict, min_seconds: int) -> list[dict]:
     """Emergency-squawk episodes in one aircraft's daily trace."""
     base = float(trace_file.get("timestamp") or 0)
@@ -147,13 +179,15 @@ def episodes(trace_file: dict, min_seconds: int) -> list[dict]:
     if current:
         found.append(current)
     result = []
+    flown = jets.points(trace_file)["points"] if found else []
     for ep in found:
         if ep["ground_only"] or ep["end"] - ep["start"] < min_seconds:
             continue
-        first = ep["first"]
+        first, ending = ep["first"], landing(flown, ep["start"], ep["end"])
+        until = max(ep["end"] + PATH_MARGIN, ending["at"] if ending else 0)
         path = [(p[1], p[2], base + float(p[0])) for p in points
                 if isinstance(p, list) and len(p) > 2
-                and ep["start"] - PATH_MARGIN <= base + float(p[0]) <= ep["end"] + PATH_MARGIN
+                and ep["start"] - PATH_MARGIN <= base + float(p[0]) <= until
                 and isinstance(p[1], (int, float)) and isinstance(p[2], (int, float))]
         step = max(1, len(path) // MAX_PATH_POINTS)
         path = path[::step] + ([path[-1]] if path and len(path) % step else [])
@@ -164,14 +198,17 @@ def episodes(trace_file: dict, min_seconds: int) -> list[dict]:
             "start": ep["start"], "end": ep["end"],
             "lat": first[1], "lon": first[2],
             "alt_baro": first[3], "gs": first[4], "track": first[5],
+            "ending": ending,
             "path": [(lat, lon) for lat, lon, _ in path],
             "path_times": [round(t) for _, _, t in path],  # the reel uses them to show when the code was on
         })
     return result
 
 
-def scan(urls: list[str], session: requests.Session, min_seconds: int, watched: dict | None = None) -> list[dict]:
-    """The day's episodes. `watched` ({ICAO hex: None}) gets the points of those aircraft."""
+def scan(urls: list[str], session: requests.Session, min_seconds: int, watched: dict | None = None,
+         stories: list | None = None) -> list[dict]:
+    """The day's episodes. `watched` ({ICAO hex: None}) gets the points of those aircraft, `stories` what
+    extras.py publishes."""
     events, files, hits = [], 0, 0
     with tarfile.open(fileobj=ConcatStream(urls, session), mode="r|") as archive:
         for member in archive:
@@ -192,6 +229,11 @@ def scan(urls: list[str], session: requests.Session, min_seconds: int, watched: 
                 try:
                     watched[code] = jets.points(json.loads(raw))
                 except ValueError:
+                    pass
+            if stories is not None and extras.wanted(raw):
+                try:
+                    stories += extras.find(json.loads(raw))
+                except (ValueError, TypeError, IndexError):
                     pass
             if not SQUAWK_RE.search(raw):
                 continue  # most traces: no emergency code, skip without parsing
@@ -239,6 +281,7 @@ def as_aircraft(event: dict, data_dir: Path, session: requests.Session) -> dict:
         aircraft["_photo"] = model_photo(event.get("t"), data_dir / "photo-cache", session)
     except (requests.RequestException, ValueError):
         aircraft["_photo"] = None
+    aircraft["_ending"] = ending_text(event)
     aircraft["_data_source"] = "adsb.lol open data (ODbL)"
     return aircraft
 
@@ -262,33 +305,34 @@ def reel_path(event: dict, data_dir: Path) -> Path:
     return data_dir / "reels" / f"{when:%Y%m%d-%H%M}-{event['hex']}-{event['code']}.mp4"
 
 
-def reel_caption(aircraft: dict, event: dict, narrated: bool) -> str:
-    """The usual caption, without the photo credit: reels show no photo."""
+def reel_caption(aircraft: dict, event: dict, follow_up: bool = False) -> str:
+    """The usual caption, without the photo credit: reels show no photo. What the video is made with
+    (3D illustration, synthetic voice, the model's licence) is written on the video itself."""
     when = datetime.fromtimestamp(event["start"], timezone.utc)
-    text = squawk.facebook_message({**aircraft, "_photo": None}, event["code"], when)
-    if narrated:
-        text = text.replace(squawk.DISCLAIMER, f"{squawk.DISCLAIMER}\n{voice.LABEL}.")
-    return text
+    return squawk.facebook_message({**aircraft, "_photo": None}, event["code"], when, follow_up)
 
 
 def make_reel(aircraft: dict, event: dict, data_dir: Path, session: requests.Session, narrated: bool,
-              in_3d: bool, output: Path | None = None) -> tuple[Path, str, dict]:
+              in_3d: bool, output: Path | None = None, follow_up: bool = False) -> tuple[Path, str, dict]:
     """The video, its caption, and the options for publishing it on Instagram."""
     import reel
     import reel3d
     output, cache = output or reel_path(event, data_dir), data_dir / "tile-cache"
-    message = reel_caption(aircraft, event, narrated)
+    message = reel_caption(aircraft, event, follow_up)
     clips = reel3d.scenes(aircraft, event["code"], data_dir / "scene3d") if in_3d else None
     if not clips:
         return reel.render_reel(aircraft, event, output, cache, session, narrated), message, {"synthetic": narrated}
-    message = message.replace(squawk.DISCLAIMER, f"{squawk.DISCLAIMER}\n{reel3d.LABEL_3D}. {clips['credit']}.")
     return (reel3d.render_reel(aircraft, event, clips, output, cache, session, narrated), message,
             {"synthetic": True, "cover_ms": reel3d.COVER_MS})
 
 
-def x_note(options: dict, narrated: bool) -> str:
-    """What a reel is made with, for the short text on X; both are also written on the video."""
-    return " · ".join(["3D illustration"] * ("cover_ms" in options) + ["Synthetic voice"] * narrated)
+def posted_live(db: sqlite3.Connection, event: dict, platform: str) -> bool:
+    """True if this event's video went out while it was happening. A post from the archive is saved with the
+    event's own start, a live one with the time it was posted."""
+    start = datetime.fromtimestamp(event["start"], timezone.utc).isoformat()
+    row = db.execute("SELECT sent_at FROM sent WHERE icao=? AND code=? AND platform=?",
+                     (event["hex"], event["code"], f"{platform}-reel")).fetchone()
+    return bool(row) and row[0] != start and already_sent(db, event, f"{platform}-reel")
 
 
 def review_7500(events: list[dict], day: date, db: sqlite3.Connection, data_dir: Path, session: requests.Session) -> None:
@@ -350,7 +394,9 @@ def main() -> int:
             print(f"No archive published yet for {day}; try again later.")
             return 0
         watched = dict.fromkeys(jets.watched())
-        events = scan(urls, session, args.min_seconds, watched)
+        stories: list[dict] = []
+        events = scan(urls, session, args.min_seconds, watched, stories)
+        extras.save(stories, data_dir, day)
         if watched:
             jets.save({code: day_points for code, day_points in watched.items() if day_points}, data_dir, day)
         saved.parent.mkdir(parents=True, exist_ok=True)
@@ -414,8 +460,15 @@ def main() -> int:
         # credit, say) is tried again after them, and never holds the others back.
         ranked = [e for e, sent in zip(ranked, out) if not sent] + [e for e, sent in zip(ranked, out) if sent]
         this_run = 0
-        for e in ranked:
-            todo = [p for p in platforms if not already_sent(db, e, keys[p])]
+        # How an alert posted live ended: a post of its own, first of all and outside --max-posts.
+        ended = [e for e in ranked if args.as_reels and e.get("ending") and e["code"] != "7500"
+                 and any(posted_live(db, e, p) for p in platforms)]
+        # One that a platform keeps refusing goes last, as above.
+        again = [any(already_sent(db, e, f"{p}-ending") for p in platforms) for e in ended]
+        for e, follow_up in ([(e, True) for e, sent in zip(ended, again) if not sent] + [(e, False) for e in ranked]
+                             + [(e, True) for e, sent in zip(ended, again) if sent]):
+            keys = {p: f"{p}-ending" if follow_up else f"{p}-reel" if args.as_reels else p for p in platforms}
+            todo = [p for p in platforms if not already_sent(db, e, keys[p]) and (not follow_up or posted_live(db, e, p))]
             if not todo:
                 continue
             if e["code"] == "7500" and not args.allow_7500:
@@ -425,14 +478,17 @@ def main() -> int:
             if e["code"] == "7500" and not args.dry_run and slack.too_early(e, datetime.now(timezone.utc)):
                 print(f"Not published: {e['hex']} squawked 7500 less than 24 hours ago")
                 continue
-            if posted >= args.max_posts or this_run >= args.per_run:
+            if this_run >= args.per_run:
                 break
+            if posted >= args.max_posts and not follow_up:
+                continue
             this_run += 1
             aircraft = as_aircraft(e, data_dir, session)
             when = datetime.fromtimestamp(e["start"], timezone.utc)
             try:
                 if args.as_reels:
-                    media, message, options = make_reel(aircraft, e, data_dir, session, narrated, args.reels_3d)
+                    media, message, options = make_reel(aircraft, e, data_dir, session, narrated, args.reels_3d,
+                                                        follow_up=follow_up)
                 else:
                     media = render(aircraft, e, data_dir, session)
                     message = squawk.facebook_message(aircraft, e["code"], when)
@@ -442,12 +498,11 @@ def main() -> int:
                 continue
             x_text = ""
             if "x" in todo:
-                note = x_note(options, narrated) if args.as_reels else ""
-                x_text = squawk.x_message(aircraft, e["code"], when, note)
+                x_text = squawk.x_message(aircraft, e["code"], when, follow_up)
             if args.dry_run:
                 print(f"\nDRY RUN, not published. {media} -> {', '.join(keys[p] for p in todo)}\n{message}\n"
                       + (f"\nOn X:\n{x_text}\n" if x_text else ""))
-                posted += 1
+                posted += not follow_up
                 continue
             for platform in todo:
                 try:
@@ -459,7 +514,7 @@ def main() -> int:
                 except Exception as exc:  # keep going with the other events
                     failed = True
                     print(f"Publishing {e['hex']} {e.get('r') or '?'} to {platform} failed: {squawk.redact(exc)}", file=sys.stderr)
-            posted += 1
+            posted += not follow_up
     return 1 if failed else 0
 
 

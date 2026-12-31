@@ -74,17 +74,20 @@ def flights(track: list[list]) -> list[list[list]]:
     return [flight for flight in found if flight[-1][0] - flight[0][0] >= MIN_FLIGHT]
 
 
-def airport(point: list) -> str | None:
-    """The nearest airport to where the flight was first or last seen, or None if that was too high or far."""
+def airport(point: list, ceiling: int = AIRPORT_FEET, reach: float = AIRPORT_KM, strip_reach: float | None = None) -> str | None:
+    """The nearest airport to where the flight was first or last seen, or None if that was too high or far.
+    `strip_reach`: how close a field without a three-letter code must be."""
     _, lat, lon, feet = point
-    best, name = AIRPORT_KM, None
+    best, name = reach, None
     with open(AIRPORTS, encoding="utf-8", newline="") as file:
         for row in csv.DictReader(file):
             a, b = float(row["lat"]), float(row["lon"])
             if abs(a - lat) > 0.2 or abs(b - lon) * cos(radians(lat)) > 0.2:
                 continue
             km = _km(lat, lon, a, b)
-            if km < best and (feet is None or feet - float(row["feet"]) < AIRPORT_FEET):
+            if strip_reach is not None and km > strip_reach and not re.fullmatch("[A-Z]{3}", row["code"]):
+                continue
+            if km < best and (feet is None or feet - float(row["feet"]) < ceiling):
                 best, name = km, f"{row['name']} ({row['code']})" + (f", {row['city']}" if row["city"] else "")
     return name
 

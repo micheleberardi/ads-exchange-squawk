@@ -1,0 +1,342 @@
+{
+  "id": "vfr-full", "version": 1, "rules": "VFR", "status": "ready",
+  "title": { "en": "Complete VFR flight, ramp to ramp", "it": "Volo VFR completo, da parcheggio a parcheggio" },
+  "phases": [
+    { "en": "Pre-flight / ATIS", "it": "Pre-volo / ATIS" },
+    { "en": "Ground: taxi request", "it": "Ground: richiesta taxi" },
+    { "en": "Taxi and hold short", "it": "Rullaggio e hold short" },
+    { "en": "Tower: ready for departure", "it": "Tower: pronto al decollo" },
+    { "en": "Takeoff clearance", "it": "Autorizzazione al decollo" },
+    { "en": "Departure and en route", "it": "Departure e rotta" },
+    { "en": "Arrival: Approach", "it": "Arrivo: Approach" },
+    { "en": "Traffic pattern and landing", "it": "Circuito e atterraggio" },
+    { "en": "Ground and parking", "it": "Ground e parcheggio" }
+  ],
+  "legNeeds": {
+    "taxiToCross": ["taxi"], "taxiToHold": ["taxi"], "crossToHold": ["taxi", "cross"], "lineup": ["lineup"],
+    "takeoff": ["takeoff"], "landing": ["land"], "exit": ["exit"], "taxiPark": ["taxiIn"]
+  },
+  "steps": [
+    {
+      "id": "atis", "phase": 1, "kind": "copy", "station": "atis", "atc": ["{depAtisText}"],
+      "pilot": "Information {depAtis}, runway {depRwy}, altimeter {depAltim}",
+      "pilotIt": "Informazione {depAtis}, pista {depRwy}, altimetro {depAltim}",
+      "keywords": ["information …", "runway …", "altimeter …"],
+      "hint": { "en": "Listen to the ATIS and note three things: letter, runway, altimeter.", "it": "Ascolta l'ATIS e annota tre dati: lettera, pista, altimetro." },
+      "requires": [{ "type": "information", "key": "depAtis" }, { "type": "runway", "key": "depRwy" }, { "type": "altimeter", "key": "depAltim" }],
+      "why": { "en": "ATIS gives you weather, runway and altimeter before you call. This is a cockpit note, not a radio call: nobody answers it.", "it": "L'ATIS ti dà meteo, pista e altimetro prima di chiamare. È un appunto in cabina, non una chiamata radio: nessuno risponde." },
+      "ref": "AIM 4-1-13"
+    },
+    {
+      "id": "ground-call", "phase": 2, "kind": "call", "station": "ground",
+      "pilot": "{depName} Ground, {csPilot}, at the general aviation ramp, with information {depAtis}, ready to taxi for VFR departure.",
+      "pilotIt": "{depName} Ground, {csPilot}, al parcheggio dell'aviazione generale, con informazione {depAtis}, pronto al rullaggio per partenza VFR.",
+      "keywords": ["who you call", "who you are", "where you are", "ATIS letter", "what you want"],
+      "hint": { "en": "First call: station, full call sign, position, ATIS letter, request.", "it": "Prima chiamata: ente, nominativo completo, posizione, lettera ATIS, richiesta." },
+      "requires": [{ "type": "station", "key": "depName", "key2": "ground" }, { "type": "callsign" }, { "type": "concept", "key": "gaRamp" }, { "type": "information", "key": "depAtis" }, { "type": "concept", "key": "readyTaxi" }, { "type": "concept", "key": "vfr", "required": false }],
+      "why": { "en": "On first contact say who you call, your full call sign, where you are and what you want. The ATIS letter proves you have the current information.", "it": "Al primo contatto di' chi chiami, il nominativo completo, dove sei e cosa vuoi. La lettera ATIS dimostra che hai le informazioni aggiornate." },
+      "ref": "AIM 4-2-3"
+    },
+    {
+      "id": "taxi-cross", "phase": 3, "kind": "readback", "station": "ground", "when": ["hasCross"],
+      "atc": ["{csAtc}, {depName} Ground, runway {depRwy}, taxi via {taxiRoute}, hold short of runway {crossRwy}."],
+      "pilot": "Runway {depRwy}, taxi via {taxiRoute}, hold short of runway {crossRwy}, {csPilot}.",
+      "pilotIt": "Pista {depRwy}, rullo via {taxiRoute}, attendo prima della pista {crossRwy}, {csPilot}.",
+      "keywords": ["runway …", "via …", "hold short of …", "call sign"],
+      "hint": { "en": "Read back the runway, the route and the hold short instruction.", "it": "Ripeti la pista, il percorso e l'istruzione hold short." },
+      "requires": [{ "type": "runway", "key": "depRwy" }, { "type": "taxiRoute", "key": "taxiRoute", "required": false }, { "type": "holdShort", "key": "crossRwy" }, { "type": "callsign" }],
+      "forbids": ["crossRunway", "clearedTakeoff"], "grants": "taxi",
+      "why": { "en": "Always read back the runway assignment and every hold short instruction. A taxi clearance never lets you cross a runway on the way.", "it": "Ripeti sempre la pista assegnata e ogni hold short. L'autorizzazione al rullaggio non permette mai di attraversare una pista." },
+      "ref": "AIM 4-3-18; JO 7110.65 3-7-2"
+    },
+    {
+      "id": "taxi-direct", "phase": 3, "kind": "readback", "station": "ground", "when": ["!hasCross"],
+      "atc": ["{csAtc}, {depName} Ground, runway {depRwy}, taxi via {taxiRoute}, hold short of runway {depRwy}."],
+      "pilot": "Runway {depRwy}, taxi via {taxiRoute}, hold short of runway {depRwy}, {csPilot}.",
+      "pilotIt": "Pista {depRwy}, rullo via {taxiRoute}, attendo prima della pista {depRwy}, {csPilot}.",
+      "keywords": ["runway …", "via …", "hold short of …", "call sign"],
+      "hint": { "en": "Read back the runway, the route and the hold short instruction.", "it": "Ripeti la pista, il percorso e l'istruzione hold short." },
+      "requires": [{ "type": "runway", "key": "depRwy" }, { "type": "taxiRoute", "key": "taxiRoute", "required": false }, { "type": "holdShort", "key": "depRwy" }, { "type": "callsign" }],
+      "forbids": ["crossRunway", "clearedTakeoff"], "grants": "taxi",
+      "why": { "en": "Always read back the runway assignment and every hold short instruction.", "it": "Ripeti sempre la pista assegnata e ogni istruzione hold short." },
+      "ref": "AIM 4-3-18; JO 7110.65 3-7-2"
+    },
+    {
+      "id": "cross", "phase": 3, "kind": "readback", "station": "ground", "when": ["hasCross"], "leg": "taxiToCross",
+      "atc": ["{csAtc}, cross runway {crossRwy} at Alpha, hold short of runway {depRwy}."],
+      "pilot": "Cross runway {crossRwy} at Alpha, hold short of runway {depRwy}, {csPilot}.",
+      "pilotIt": "Attraverso la pista {crossRwy} su Alpha, attendo prima della pista {depRwy}, {csPilot}.",
+      "keywords": ["cross runway …", "hold short of …", "call sign"],
+      "hint": { "en": "Read back which runway you may cross and where you must stop.", "it": "Ripeti quale pista puoi attraversare e dove devi fermarti." },
+      "requires": [{ "type": "cross", "key": "crossRwy" }, { "type": "holdShort", "key": "depRwy" }, { "type": "callsign" }],
+      "forbids": ["clearedTakeoff"], "grants": "cross",
+      "why": { "en": "Each runway crossing needs its own clearance, and you read it back with the runway number.", "it": "Ogni attraversamento di pista richiede la sua autorizzazione, da ripetere con il numero di pista." },
+      "ref": "AIM 4-3-18; JO 7110.65 3-7-2"
+    },
+    {
+      "id": "tower-call-x", "phase": 4, "kind": "call", "station": "tower", "when": ["hasCross"], "leg": "crossToHold",
+      "pilot": "{depName} Tower, {csPilot}, holding short of runway {depRwy} at Alpha, ready for departure, VFR {dirOut}bound.",
+      "pilotIt": "{depName} Tower, {csPilot}, in attesa prima della pista {depRwy} su Alpha, pronto al decollo, VFR verso {dirOutIt}.",
+      "keywords": ["station", "full call sign", "holding short of …", "ready", "direction"],
+      "hint": { "en": "Tune Tower. Say where you hold, that you are ready, and where you go.", "it": "Sintonizza Tower. Di' dove attendi, che sei pronto e dove vai." },
+      "requires": [{ "type": "station", "key": "depName", "key2": "tower" }, { "type": "callsign" }, { "type": "holdShort", "key": "depRwy" }, { "type": "concept", "key": "readyDeparture" }, { "type": "concept", "key": "vfr", "required": false }],
+      "forbids": ["clearedTakeoff"],
+      "why": { "en": "Tower is a new controller, so use your full call sign. Say the runway so everyone knows where you are.", "it": "Tower è un nuovo controllore: usa il nominativo completo. Di' la pista, così tutti sanno dove sei." },
+      "ref": "AIM 4-2-3, 4-3-14"
+    },
+    {
+      "id": "tower-call", "phase": 4, "kind": "call", "station": "tower", "when": ["!hasCross"], "leg": "taxiToHold",
+      "pilot": "{depName} Tower, {csPilot}, holding short of runway {depRwy} at Alpha, ready for departure, VFR {dirOut}bound.",
+      "pilotIt": "{depName} Tower, {csPilot}, in attesa prima della pista {depRwy} su Alpha, pronto al decollo, VFR verso {dirOutIt}.",
+      "keywords": ["station", "full call sign", "holding short of …", "ready", "direction"],
+      "hint": { "en": "Tune Tower. Say where you hold, that you are ready, and where you go.", "it": "Sintonizza Tower. Di' dove attendi, che sei pronto e dove vai." },
+      "requires": [{ "type": "station", "key": "depName", "key2": "tower" }, { "type": "callsign" }, { "type": "holdShort", "key": "depRwy" }, { "type": "concept", "key": "readyDeparture" }, { "type": "concept", "key": "vfr", "required": false }],
+      "forbids": ["clearedTakeoff"],
+      "why": { "en": "Tower is a new controller, so use your full call sign. Say the runway so everyone knows where you are.", "it": "Tower è un nuovo controllore: usa il nominativo completo. Di' la pista, così tutti sanno dove sei." },
+      "ref": "AIM 4-2-3, 4-3-14"
+    },
+    {
+      "id": "luaw", "phase": 5, "kind": "readback", "station": "tower", "when": ["luaw"],
+      "atc": ["{csAtc}, {depName} Tower, runway {depRwy}, line up and wait. Traffic, a Cherokee, six mile final."],
+      "pilot": "Runway {depRwy}, line up and wait, {csPilot}.",
+      "pilotIt": "Pista {depRwy}, mi allineo e attendo, {csPilot}.",
+      "keywords": ["runway …", "line up and …", "call sign"],
+      "hint": { "en": "You may enter the runway, but you may not take off yet.", "it": "Puoi entrare in pista, ma non puoi ancora decollare." },
+      "requires": [{ "type": "runway", "key": "depRwy" }, { "type": "concept", "key": "lineUpWait" }, { "type": "callsign" }],
+      "forbids": ["clearedTakeoff"], "grants": "lineup",
+      "why": { "en": "Line up and wait means enter the runway and stop. It is not a takeoff clearance.", "it": "Line up and wait significa entrare in pista e fermarsi. Non è un'autorizzazione al decollo." },
+      "ref": "AIM 5-2-5; JO 7110.65 3-9-4"
+    },
+    {
+      "id": "takeoff-luaw", "phase": 5, "kind": "readback", "station": "tower", "when": ["luaw"], "leg": "lineup",
+      "atc": ["{csAtc}, wind {depWind}, runway {depRwy}, cleared for takeoff."],
+      "pilot": "Runway {depRwy}, cleared for takeoff, {csPilot}.",
+      "pilotIt": "Pista {depRwy}, autorizzato al decollo, {csPilot}.",
+      "keywords": ["runway …", "cleared for …", "call sign"],
+      "hint": { "en": "Read back the runway and the clearance.", "it": "Ripeti la pista e l'autorizzazione." },
+      "requires": [{ "type": "runway", "key": "depRwy" }, { "type": "concept", "key": "clearedTakeoff" }, { "type": "callsign" }],
+      "forbids": ["clearedLand"], "grants": "takeoff",
+      "why": { "en": "Say the runway with the takeoff clearance: it catches wrong-runway mistakes. The wind does not need a readback.", "it": "Di' la pista insieme all'autorizzazione: evita errori di pista. Il vento non va ripetuto." },
+      "ref": "AIM 4-3-18, 5-2-5; JO 7110.65 3-9-10"
+    },
+    {
+      "id": "takeoff", "phase": 5, "kind": "readback", "station": "tower", "when": ["!luaw"],
+      "atc": ["{csAtc}, {depName} Tower, wind {depWind}, runway {depRwy}, cleared for takeoff.", "{csAtc}, {depName} Tower, runway {depRwy}, cleared for takeoff, wind {depWind}."],
+      "pilot": "Runway {depRwy}, cleared for takeoff, {csPilot}.",
+      "pilotIt": "Pista {depRwy}, autorizzato al decollo, {csPilot}.",
+      "keywords": ["runway …", "cleared for …", "call sign"],
+      "hint": { "en": "Read back the runway and the clearance.", "it": "Ripeti la pista e l'autorizzazione." },
+      "requires": [{ "type": "runway", "key": "depRwy" }, { "type": "concept", "key": "clearedTakeoff" }, { "type": "callsign" }],
+      "forbids": ["clearedLand"], "grants": "takeoff",
+      "why": { "en": "Say the runway with the takeoff clearance: it catches wrong-runway mistakes. The wind does not need a readback.", "it": "Di' la pista insieme all'autorizzazione: evita errori di pista. Il vento non va ripetuto." },
+      "ref": "AIM 4-3-18; JO 7110.65 3-9-10"
+    },
+    {
+      "id": "to-departure", "phase": 6, "kind": "readback", "station": "tower", "leg": "takeoff",
+      "atc": ["{csAtc}, contact {depName} Departure, {depFreq}."],
+      "pilot": "{depFreq}, {csPilot}.",
+      "pilotIt": "{depFreq}, {csPilot}.",
+      "keywords": ["frequency", "call sign"],
+      "hint": { "en": "Read back the new frequency, then tune it.", "it": "Ripeti la nuova frequenza, poi sintonizzala." },
+      "requires": [{ "type": "frequency", "key": "depFreq" }, { "type": "callsign" }],
+      "why": { "en": "Repeat the frequency digit by digit. If you got it wrong, the controller can still correct you.", "it": "Ripeti la frequenza cifra per cifra. Se hai capito male, il controllore può ancora correggerti." },
+      "ref": "AIM 4-2-3, 4-2-8"
+    },
+    {
+      "id": "departure-call", "phase": 6, "kind": "call", "station": "departure", "leg": "turnOut",
+      "pilot": "{depName} Departure, {csPilot}, {passAlt}, climbing {cruiseAlt}, VFR to {destSay}, request flight following.",
+      "pilotIt": "{depName} Departure, {csPilot}, {passAlt} piedi, in salita per {cruiseAlt}, VFR per {destSay}, richiedo flight following.",
+      "keywords": ["station", "full call sign", "altitude now", "climbing to …", "request"],
+      "hint": { "en": "New controller: altitude now, altitude you climb to, destination, request.", "it": "Nuovo controllore: quota attuale, quota finale, destinazione, richiesta." },
+      "requires": [{ "type": "station", "key": "depName", "key2": "departure" }, { "type": "callsign" }, { "type": "altitude", "key": "passAlt" }, { "type": "altitude", "key": "cruiseAlt" }, { "type": "concept", "key": "flightFollowing" }, { "type": "concept", "key": "vfr", "required": false }],
+      "why": { "en": "Your altitude lets the controller check your transponder. Flight following is a service you ask for: it does not replace looking outside.", "it": "La quota permette al controllore di verificare il transponder. Il flight following è un servizio su richiesta: non sostituisce il guardare fuori." },
+      "ref": "AIM 4-1-15, 4-2-3"
+    },
+    {
+      "id": "squawk", "phase": 6, "kind": "readback", "station": "departure",
+      "atc": ["{csAtc}, {depName} Departure, squawk {squawk}."],
+      "pilot": "Squawk {squawk}, {csPilot}.",
+      "pilotIt": "Transponder {squawk}, {csPilot}.",
+      "keywords": ["squawk …", "call sign"],
+      "hint": { "en": "Read back the four digits.", "it": "Ripeti le quattro cifre." },
+      "requires": [{ "type": "squawk", "key": "squawk" }, { "type": "callsign" }], "grants": "squawk",
+      "why": { "en": "The code links your radar target to your call sign. One wrong digit makes you someone else.", "it": "Il codice collega la tua traccia radar al nominativo. Una cifra sbagliata ti fa sembrare un altro aereo." },
+      "ref": "AIM 4-1-20"
+    },
+    {
+      "id": "radar-contact", "phase": 6, "kind": "readback", "station": "departure", "leg": "climb",
+      "atc": ["{csAtc}, radar contact, {outNm} miles {dirOut} of {depName}. {depName} altimeter {depAltim}."],
+      "pilot": "Altimeter {depAltim}, {csPilot}.",
+      "pilotIt": "Altimetro {depAltim}, {csPilot}.",
+      "keywords": ["altimeter …", "call sign"],
+      "hint": { "en": "Answer with your call sign. Repeating the altimeter is good practice.", "it": "Rispondi con il nominativo. Ripetere l'altimetro è buona pratica." },
+      "requires": [{ "type": "callsign" }, { "type": "altimeter", "key": "depAltim", "required": false }],
+      "why": { "en": "Radar contact means the controller sees you. You are still responsible for navigation and for seeing other aircraft.", "it": "Radar contact significa che il controllore ti vede. Navigazione e separazione visiva restano una tua responsabilità." },
+      "ref": "AIM 4-1-15, 5-3-1"
+    },
+    {
+      "id": "traffic", "phase": 6, "kind": "readback", "station": "departure", "leg": "cruiseTraffic",
+      "atc": ["{csAtc}, traffic, two o'clock, three miles, northbound, a Cherokee, altitude indicates {trafficAlt}.", "{csAtc}, traffic, two o'clock, three miles, northbound, type unknown, altitude indicates {trafficAlt}."],
+      "pilot": "Looking for traffic, {csPilot}.",
+      "pilotIt": "Cerco il traffico, {csPilot}.",
+      "keywords": ["looking … / in sight", "call sign"],
+      "hint": { "en": "Look right of the nose. Say if you see it or if you are looking.", "it": "Guarda a destra del muso. Di' se lo vedi o se lo stai cercando." },
+      "requires": [{ "type": "concept", "key": "trafficReply" }, { "type": "callsign" }],
+      "why": { "en": "Say \"traffic in sight\" only when you really see it. Otherwise say \"looking\" or \"negative contact\".", "it": "Di' \"traffic in sight\" solo se lo vedi davvero. Altrimenti \"looking\" o \"negative contact\"." },
+      "ref": "AIM 4-1-15; JO 7110.65 2-1-21"
+    },
+    {
+      "id": "arrival-atis", "phase": 7, "kind": "copy", "station": "arrAtis", "leg": "enroute", "atc": ["{arrAtisText}"],
+      "pilot": "Information {arrAtis}, runway {arrRwy}, altimeter {arrAltim}",
+      "pilotIt": "Informazione {arrAtis}, pista {arrRwy}, altimetro {arrAltim}",
+      "keywords": ["information …", "runway …", "altimeter …"],
+      "hint": { "en": "Get the arrival ATIS before you call Approach.", "it": "Ascolta l'ATIS di arrivo prima di chiamare Approach." },
+      "requires": [{ "type": "information", "key": "arrAtis" }, { "type": "runway", "key": "arrRwy" }, { "type": "altimeter", "key": "arrAltim" }],
+      "why": { "en": "Listen on your second radio while you stay with the controller. With the ATIS in hand your first call is short.", "it": "Ascolta sulla seconda radio restando con il controllore. Con l'ATIS già preso, la prima chiamata è breve." },
+      "ref": "AIM 4-1-13"
+    },
+    {
+      "id": "to-approach", "phase": 7, "kind": "readback", "station": "departure",
+      "atc": ["{csAtc}, contact {arrName} Approach, {appFreq}."],
+      "pilot": "{appFreq}, {csPilot}.", "pilotIt": "{appFreq}, {csPilot}.",
+      "keywords": ["frequency", "call sign"],
+      "hint": { "en": "Read back the new frequency, then tune it.", "it": "Ripeti la nuova frequenza, poi sintonizzala." },
+      "requires": [{ "type": "frequency", "key": "appFreq" }, { "type": "callsign" }],
+      "why": { "en": "Repeat the frequency digit by digit before you change.", "it": "Ripeti la frequenza cifra per cifra prima di cambiare." },
+      "ref": "AIM 4-2-3"
+    },
+    {
+      "id": "approach-call", "phase": 7, "kind": "call", "station": "approach",
+      "pilot": "{arrName} Approach, {csPilot}, {arrNm} miles {posIn}, {cruiseAlt}, with information {arrAtis}, landing {arrName}.",
+      "pilotIt": "{arrName} Approach, {csPilot}, {arrNm} miglia a {posInIt}, {cruiseAlt} piedi, con informazione {arrAtis}, per atterrare a {arrName}.",
+      "keywords": ["station", "full call sign", "distance and direction", "altitude", "ATIS letter", "landing"],
+      "hint": { "en": "Who, who, where, how high, ATIS letter, what you want.", "it": "Chi chiami, chi sei, dove sei, quota, lettera ATIS, cosa vuoi." },
+      "requires": [{ "type": "station", "key": "arrName", "key2": "approach" }, { "type": "callsign" }, { "type": "position", "key": "arrNm", "key2": "posIn" }, { "type": "altitude", "key": "cruiseAlt" }, { "type": "information", "key": "arrAtis" }, { "type": "concept", "key": "landing" }],
+      "why": { "en": "Give your position from the airport, your altitude and your intention in one short call.", "it": "Dai posizione rispetto all'aeroporto, quota e intenzione in una sola chiamata breve." },
+      "ref": "AIM 4-1-18, 4-2-3"
+    },
+    {
+      "id": "expect", "phase": 7, "kind": "readback", "station": "approach",
+      "atc": ["{csAtc}, {arrName} Approach, radar contact. Expect runway {arrRwy}. Report the airport in sight."],
+      "pilot": "Expect runway {arrRwy}, will report the airport in sight, {csPilot}.",
+      "pilotIt": "Prevedo pista {arrRwy}, riporterò aeroporto in vista, {csPilot}.",
+      "keywords": ["runway …", "will report …", "call sign"],
+      "hint": { "en": "Repeat the runway and confirm the report you must make.", "it": "Ripeti la pista e conferma il riporto richiesto." },
+      "requires": [{ "type": "runway", "key": "arrRwy" }, { "type": "concept", "key": "wilcoReport" }, { "type": "callsign" }],
+      "forbids": ["clearedLand"],
+      "why": { "en": "\"Expect\" helps you plan. It is not a clearance to land.", "it": "\"Expect\" serve per pianificare. Non è un'autorizzazione all'atterraggio." },
+      "ref": "AIM 4-1-18, 4-2-3"
+    },
+    {
+      "id": "in-sight", "phase": 7, "kind": "call", "station": "approach", "leg": "descend",
+      "pilot": "{arrName} Approach, {csPilot}, airport in sight.",
+      "pilotIt": "{arrName} Approach, {csPilot}, aeroporto in vista.",
+      "keywords": ["call sign", "airport …"],
+      "hint": { "en": "Make the report you promised.", "it": "Fai il riporto che hai promesso." },
+      "requires": [{ "type": "callsign" }, { "type": "concept", "key": "airportInSight" }, { "type": "station", "key": "arrName", "key2": "approach", "required": false }],
+      "why": { "en": "The controller waits for this report before sending you to Tower. Say it only when you really see the airport.", "it": "Il controllore aspetta questo riporto prima di mandarti a Tower. Dillo solo se vedi davvero l'aeroporto." },
+      "ref": "AIM 4-2-3"
+    },
+    {
+      "id": "to-tower", "phase": 7, "kind": "readback", "station": "approach",
+      "atc": ["{csAtc}, contact {arrName} Tower, {arrTwrFreq}."],
+      "pilot": "{arrTwrFreq}, {csPilot}.", "pilotIt": "{arrTwrFreq}, {csPilot}.",
+      "keywords": ["frequency", "call sign"],
+      "hint": { "en": "Read back the new frequency, then tune it.", "it": "Ripeti la nuova frequenza, poi sintonizzala." },
+      "requires": [{ "type": "frequency", "key": "arrTwrFreq" }, { "type": "callsign" }],
+      "why": { "en": "Repeat the frequency digit by digit before you change.", "it": "Ripeti la frequenza cifra per cifra prima di cambiare." },
+      "ref": "AIM 4-2-3"
+    },
+    {
+      "id": "tower-inbound", "phase": 8, "kind": "call", "station": "arrTower",
+      "pilot": "{arrName} Tower, {csPilot}, {twrNm} miles {posIn}, inbound for landing, with information {arrAtis}.",
+      "pilotIt": "{arrName} Tower, {csPilot}, {twrNm} miglia a {posInIt}, in arrivo per l'atterraggio, con informazione {arrAtis}.",
+      "keywords": ["station", "full call sign", "distance and direction", "landing", "ATIS letter"],
+      "hint": { "en": "New controller: full call sign, position, intention.", "it": "Nuovo controllore: nominativo completo, posizione, intenzione." },
+      "requires": [{ "type": "station", "key": "arrName", "key2": "tower" }, { "type": "callsign" }, { "type": "position", "key": "twrNm", "key2": "posIn" }, { "type": "concept", "key": "landing" }, { "type": "information", "key": "arrAtis", "required": false }],
+      "why": { "en": "Two-way contact with Tower must be established before you enter Class D airspace.", "it": "Il contatto radio con Tower va stabilito prima di entrare nello spazio aereo di Classe D." },
+      "ref": "AIM 3-2-5, 4-3-2"
+    },
+    {
+      "id": "pattern-left", "phase": 8, "kind": "readback", "station": "arrTower", "when": ["leftPattern"],
+      "atc": ["{csAtc}, {arrName} Tower, enter left downwind, runway {arrRwy}. Report midfield."],
+      "pilot": "Enter left downwind, runway {arrRwy}, will report midfield, {csPilot}.",
+      "pilotIt": "Entro in sottovento sinistro, pista {arrRwy}, riporterò a metà campo, {csPilot}.",
+      "keywords": ["… downwind", "runway …", "will report …", "call sign"],
+      "hint": { "en": "Repeat the pattern side, the runway and the report.", "it": "Ripeti il lato del circuito, la pista e il riporto." },
+      "requires": [{ "type": "concept", "key": "leftDownwind" }, { "type": "runway", "key": "arrRwy" }, { "type": "concept", "key": "wilcoReport", "required": false }, { "type": "callsign" }],
+      "forbids": ["clearedLand"],
+      "why": { "en": "Left or right decides which side of the runway you fly on. Getting it wrong puts you head-on with other traffic.", "it": "Sinistro o destro decide da che lato della pista voli. Sbagliare ti mette contro il traffico." },
+      "ref": "AIM 4-3-2, 4-3-3; JO 7110.65 3-10-1"
+    },
+    {
+      "id": "pattern-right", "phase": 8, "kind": "readback", "station": "arrTower", "when": ["!leftPattern"],
+      "atc": ["{csAtc}, {arrName} Tower, enter right downwind, runway {arrRwy}. Report midfield."],
+      "pilot": "Enter right downwind, runway {arrRwy}, will report midfield, {csPilot}.",
+      "pilotIt": "Entro in sottovento destro, pista {arrRwy}, riporterò a metà campo, {csPilot}.",
+      "keywords": ["… downwind", "runway …", "will report …", "call sign"],
+      "hint": { "en": "Repeat the pattern side, the runway and the report.", "it": "Ripeti il lato del circuito, la pista e il riporto." },
+      "requires": [{ "type": "concept", "key": "rightDownwind" }, { "type": "runway", "key": "arrRwy" }, { "type": "concept", "key": "wilcoReport", "required": false }, { "type": "callsign" }],
+      "forbids": ["clearedLand"],
+      "why": { "en": "Left or right decides which side of the runway you fly on. Getting it wrong puts you head-on with other traffic.", "it": "Sinistro o destro decide da che lato della pista voli. Sbagliare ti mette contro il traffico." },
+      "ref": "AIM 4-3-2, 4-3-3; JO 7110.65 3-10-1"
+    },
+    {
+      "id": "midfield", "phase": 8, "kind": "call", "station": "arrTower", "leg": "downwind",
+      "pilot": "{arrName} Tower, {csPilot}, midfield {side} downwind, runway {arrRwy}.",
+      "pilotIt": "{arrName} Tower, {csPilot}, a metà campo in sottovento {sideIt}, pista {arrRwy}.",
+      "keywords": ["call sign", "midfield …", "runway …"],
+      "hint": { "en": "Make the report you promised: midfield, downwind, runway.", "it": "Fai il riporto promesso: metà campo, sottovento, pista." },
+      "requires": [{ "type": "callsign" }, { "type": "concept", "key": "midfield" }, { "type": "runway", "key": "arrRwy", "required": false }],
+      "forbids": ["clearedLand"],
+      "why": { "en": "The report tells Tower where to look for you and when to sequence you.", "it": "Il riporto dice a Tower dove cercarti e quando metterti in sequenza." },
+      "ref": "AIM 4-3-2"
+    },
+    {
+      "id": "land", "phase": 8, "kind": "readback", "station": "arrTower",
+      "atc": ["{csAtc}, wind {arrWind}, runway {arrRwy}, cleared to land.", "{csAtc}, runway {arrRwy}, cleared to land, wind {arrWind}."],
+      "pilot": "Runway {arrRwy}, cleared to land, {csPilot}.",
+      "pilotIt": "Pista {arrRwy}, autorizzato all'atterraggio, {csPilot}.",
+      "keywords": ["runway …", "cleared to …", "call sign"],
+      "hint": { "en": "Read back the runway and the clearance.", "it": "Ripeti la pista e l'autorizzazione." },
+      "requires": [{ "type": "runway", "key": "arrRwy" }, { "type": "concept", "key": "clearedLand" }, { "type": "callsign" }],
+      "forbids": ["clearedTakeoff"], "grants": "land",
+      "why": { "en": "Without these words you may not land. Say the runway with the clearance.", "it": "Senza queste parole non puoi atterrare. Di' la pista insieme all'autorizzazione." },
+      "ref": "AIM 4-3-2; JO 7110.65 3-10-5"
+    },
+    {
+      "id": "exit", "phase": 9, "kind": "readback", "station": "arrTower", "leg": "landing",
+      "atc": ["{csAtc}, turn right at {exitTwy}, contact Ground, {arrGndFreq}."],
+      "pilot": "Right at {exitTwy}, contact Ground {arrGndFreq}, {csPilot}.",
+      "pilotIt": "A destra su {exitTwy}, contatto Ground {arrGndFreq}, {csPilot}.",
+      "keywords": ["right at …", "Ground …", "call sign"],
+      "hint": { "en": "Repeat the turn, the taxiway and the frequency.", "it": "Ripeti la virata, la taxiway e la frequenza." },
+      "requires": [{ "type": "concept", "key": "turnRight" }, { "type": "taxiway", "key": "exitTwy" }, { "type": "frequency", "key": "arrGndFreq" }, { "type": "callsign" }],
+      "grants": "exit",
+      "why": { "en": "Stay with Tower until told to change. Cross the whole aircraft past the hold line before you stop.", "it": "Resta con Tower finché non ti dice di cambiare. Porta tutto l'aereo oltre la linea di attesa prima di fermarti." },
+      "ref": "AIM 4-3-21; JO 7110.65 3-10-9"
+    },
+    {
+      "id": "ground-in", "phase": 9, "kind": "call", "station": "arrGround", "leg": "exit",
+      "pilot": "{arrName} Ground, {csPilot}, clear of runway {arrRwy} at {exitTwy}, request taxi to the general aviation ramp.",
+      "pilotIt": "{arrName} Ground, {csPilot}, pista {arrRwy} liberata su {exitTwy}, richiedo rullaggio al parcheggio dell'aviazione generale.",
+      "keywords": ["station", "full call sign", "clear of …", "request"],
+      "hint": { "en": "New controller: where you are and where you want to go.", "it": "Nuovo controllore: dove sei e dove vuoi andare." },
+      "requires": [{ "type": "station", "key": "arrName", "key2": "ground" }, { "type": "callsign" }, { "type": "concept", "key": "clearRunway" }, { "type": "runway", "key": "arrRwy", "required": false }, { "type": "concept", "key": "taxiParking" }],
+      "why": { "en": "Tell Ground where you left the runway and where you are going.", "it": "Di' a Ground dove hai liberato la pista e dove vuoi andare." },
+      "ref": "AIM 4-3-14, 4-3-21"
+    },
+    {
+      "id": "taxi-in", "phase": 9, "kind": "readback", "station": "arrGround",
+      "atc": ["{csAtc}, {arrName} Ground, taxi to the general aviation ramp via {arrRoute}."],
+      "pilot": "Taxi to the general aviation ramp via {arrRoute}, {csPilot}.",
+      "pilotIt": "Rullo al parcheggio dell'aviazione generale via {arrRoute}, {csPilot}.",
+      "keywords": ["to …", "via …", "call sign"],
+      "hint": { "en": "Repeat where you go and how.", "it": "Ripeti dove vai e il percorso." },
+      "requires": [{ "type": "concept", "key": "taxiParking" }, { "type": "taxiRoute", "key": "arrRoute" }, { "type": "callsign" }],
+      "grants": "taxiIn",
+      "why": { "en": "No runway is involved here, but a short readback of the route confirms you understood it.", "it": "Qui non ci sono piste, ma ripetere il percorso conferma che hai capito." },
+      "ref": "AIM 4-3-18"
+    }
+  ]
+}
