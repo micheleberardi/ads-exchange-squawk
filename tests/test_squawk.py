@@ -480,6 +480,86 @@ class Text(unittest.TestCase):
             self.assertTrue(text.endswith(tags), text[-60:])
 
 
+class XAccount(unittest.TestCase):
+    ENV = "# keys\nX_API_KEY=appkey-123\nX_API_SECRET=appsecret-123\nX_ACCESS_TOKEN=old-token\n" \
+          "X_ACCESS_TOKEN_SECRET=old-secret\nJETS=Name One:a835af\n"
+
+    def run_script(self, env, argument, signed_in_as):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+        try:
+            import connect_x_account
+        finally:
+            sys.path.pop(0)
+        out = io.StringIO()
+        with mock.patch("tweepy.OAuth1UserHandler") as handler, mock.patch("tweepy.Client") as client, \
+                mock.patch("builtins.input", return_value="1234567"), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            handler.return_value.get_authorization_url.return_value = "https://api.twitter.com/oauth/authorize?x"
+            handler.return_value.get_access_token.return_value = ("new-token", "new-secret")
+            client.return_value.get_me.return_value.data.username = signed_in_as
+            result = connect_x_account.main([argument], env)
+            client.return_value.create_tweet.assert_not_called()
+        for key in ("new-token", "new-secret", "old-token", "old-secret", "appkey-123", "appsecret-123"):
+            self.assertNotIn(key, out.getvalue())
+        return result
+
+    def test_switches_account_and_back_and_refuses_the_wrong_one(self):
+        from dotenv import dotenv_values
+        with tempfile.TemporaryDirectory() as tmp:
+            env = Path(tmp) / ".env"
+            env.write_text(self.ENV)
+            self.assertEqual(self.run_script(env, "SquawkRadar", "bigmikeusax"), 1)
+            self.assertEqual(env.read_text(), self.ENV)
+            self.assertEqual(self.run_script(env, "--undo", "bigmikeusax"), 1)
+            self.assertEqual(env.read_text(), self.ENV)
+            self.assertEqual(self.run_script(env, "@squawkradar", "SquawkRadar"), 0)
+            values = dotenv_values(env)
+            self.assertEqual((values["X_ACCESS_TOKEN"], values["X_ACCESS_TOKEN_SECRET"]), ("new-token", "new-secret"))
+            self.assertEqual((values["X_API_KEY"], values["JETS"]), ("appkey-123", "Name One:a835af"))
+            self.assertIn("# keys", env.read_text())
+            self.assertEqual(env.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(self.run_script(env, "--undo", "bigmikeusax"), 0)
+            values = dotenv_values(env)
+            self.assertEqual((values["X_ACCESS_TOKEN"], values["OLD_X_ACCESS_TOKEN"]), ("old-token", "new-token"))
+            self.assertEqual(list(Path(tmp).iterdir()), [env])
+
+    def test_reposts_today_once_with_the_right_video(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+        folder = os.getcwd()
+        try:
+            import repost_x
+        finally:
+            os.chdir(folder)
+            sys.path.remove(str(Path(__file__).resolve().parents[1] / "scripts"))
+        posted = datetime(2027, 1, 1, 13, 3, tzinfo=timezone.utc)
+        text = "SQUAWK 7700 · A &amp; B\n\n#SquawkRadar #Squawk7700 #B738 #EIEMI #4CA850 https://t.co/abc123"
+        post = mock.Mock(id=5, created_at=posted, text=text)
+        other = mock.Mock(id=6, created_at=posted, text="Hello from New York")
+        keys = {"X_API_KEY": "a", "X_API_SECRET": "b", "X_ACCESS_TOKEN": "2-new", "X_ACCESS_TOKEN_SECRET": "c",
+                "OLD_X_ACCESS_TOKEN": "1-old", "OLD_X_ACCESS_TOKEN_SECRET": "d"}
+        with tempfile.TemporaryDirectory() as tmp:
+            live = Path(tmp) / "reels" / "live"
+            live.mkdir(parents=True)
+            for name, minutes in (("4ca850-7700.mp4", -1), ("4ca850-7600.mp4", -1), ("abcdef-7700.mp4", -1),
+                                  ("20270101-4ca850-7700.mp4", 30)):
+                (live / name).touch()
+                when = (posted + timedelta(minutes=minutes)).timestamp()
+                os.utime(live / name, (when, when))
+            with mock.patch.dict(os.environ, keys), mock.patch("tweepy.Client") as client, \
+                    mock.patch.object(squawk, "publish_x", return_value="9") as publish, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                client.return_value.get_users_tweets.return_value.data = [other, post]
+                self.assertEqual(repost_x.main([], Path(tmp)), 0)
+                publish.assert_not_called()
+                self.assertEqual(repost_x.main(["--publish"], Path(tmp)), 0)
+                self.assertEqual(repost_x.main(["--publish"], Path(tmp)), 0)
+                publish.assert_called_once_with(
+                    "SQUAWK 7700 · A & B\n\n#SquawkRadar #Squawk7700 #B738 #EIEMI #4CA850", live / "4ca850-7700.mp4")
+                self.assertEqual(client.return_value.get_users_tweets.call_args.args, ("1",))
+                with mock.patch.dict(os.environ, {"X_ACCESS_TOKEN": "1-old"}), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(repost_x.main(["--publish"], Path(tmp)), 2)
+
+
 class Card(unittest.TestCase):
     def test_all_text_stays_inside_the_card(self):
         with tempfile.TemporaryDirectory() as tmp:
